@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **A JSON number for an integer property is accepted under `strict`.** The bulk-fill walker (`set_cdo_properties`, `*_bulk_fill` apply, `set_property_at_path`) turned every JSON number into float text, so `{"Count": 2}` on an `int32` was proposed as `"2.0"`, which the strict numeric check from #172 refuses ("not a valid int32 literal"). A whole number aimed at an integer property is now written as integer text (`"2"`). A fraction is unchanged: `2.5` on an `int32` is still refused under `strict`. Without `strict` the value was already right, since the engine import reads `"2.0"` as 2, but it no longer shows up as a silent drop.
+- **A refused `strict` write no longer writes its valid fields.** `WriteTree` wrote each field as it went and only set `would_apply: false` at the end; the adapters' `Transaction.Cancel()` drops the undo record but not the values, so a strict `set_cdo_properties` call with one bad field still changed the other fields in memory. Under `strict`, `WriteTree` now checks the whole tree first with the dry-run walk (`InspectTree`) and writes nothing unless every field passes. This applies to every adapter that writes through `WriteTree`. Non-strict calls are unchanged. Automation tests `Leviathan.Monolith.Reflection.Path.StrictAcceptsWholeJsonNumberForInt` and `.StrictRefusalWritesNothing`.
+
 ## [0.25.0] - 2026-11-20
 
 > **Action count is approximate.** **~1,500+ actions across 27 in-tree namespaces** - query `monolith_discover()` for the live figure.

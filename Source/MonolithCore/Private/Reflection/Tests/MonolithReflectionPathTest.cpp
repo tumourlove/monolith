@@ -4,12 +4,14 @@
 // Covers ResolvePathWithOptions / InspectLeaf / ListDefaultedStructFields:
 //   - issue #172: dry-run `current` on an existing map entry, strict numeric text,
 //     create_missing_keys in a dry run, and leaf-only creates of a map entry;
-//   - object-array selectors ([@Name], [@class=...]) and the write-side package scope.
+//   - object-array selectors ([@Name], [@class=...]) and the write-side package scope;
+//   - WriteTree: whole JSON numbers on integer fields, and strict all-or-nothing writes.
 
 #include "Misc/AutomationTest.h"
 #include "Reflection/MonolithReflectionWalker.h"
 #include "MonolithBulkFillTypes.h"
 #include "MonolithReflectionPathTestTypes.h"
+#include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
 #include "EdGraph/EdGraph.h"
 #include "EdGraph/EdGraphNode.h"
@@ -406,6 +408,113 @@ bool FMonolithReflectionPathObjectSelectorTest::RunTest(const FString& /*Paramet
 	}
 
 	Graph->Nodes.Reset();
+	return true;
+}
+
+// ---------------------------------------------------------------------------
+// A whole JSON number for an integer property is written as integer text, so
+// strict accepts {"TypeTag": 2} (it used to become "2.0" and be refused).
+// ---------------------------------------------------------------------------
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMonolithReflectionWalkerJsonNumberForIntTest,
+	"Leviathan.Monolith.Reflection.Path.StrictAcceptsWholeJsonNumberForInt",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FMonolithReflectionWalkerJsonNumberForIntTest::RunTest(const FString& /*Parameters*/)
+{
+	UScriptStruct* Struct = FMonolithPathTestUnionValue::StaticStruct();
+	auto MakeTree = [](const TCHAR* Field, double Number)
+	{
+		TSharedPtr<FJsonObject> Tree = MakeShared<FJsonObject>();
+		Tree->SetNumberField(Field, Number);
+		return Tree;
+	};
+
+	FBulkFillSpec Strict;
+	Strict.bStrict = true;
+	FBulkFillSpec Lenient;
+
+	{
+		FMonolithPathTestUnionValue Value;
+		Value.TypeTag = 1;
+		const FDryRunReport Report = FMonolithReflectionWalker::WriteTree(MakeTree(TEXT("TypeTag"), 2.0), Struct, &Value, nullptr, Strict);
+		TestTrue(TEXT("strict int32 accepts JSON 2"), Report.bWouldApply);
+		TestEqual(TEXT("strict int32 write has no errors"), Report.Errors, 0);
+		TestEqual(TEXT("int32 written"), Value.TypeTag, 2);
+		if (TestEqual(TEXT("one field write"), Report.FieldWrites.Num(), 1))
+		{
+			TestEqual(TEXT("proposed is integer text"), Report.FieldWrites[0].ProposedValue, FString(TEXT("2")));
+		}
+	}
+	{
+		FMonolithPathTestUnionValue Value;
+		const FDryRunReport Report = FMonolithReflectionWalker::WriteTree(MakeTree(TEXT("TypeTag"), -7.0), Struct, &Value, nullptr, Lenient);
+		TestEqual(TEXT("non-strict int32 written from JSON -7"), Value.TypeTag, -7);
+		TestEqual(TEXT("non-strict whole number is not a silent drop"), Report.SilentDrops.Num(), 0);
+	}
+	{
+		FMonolithPathTestUnionValue Value;
+		Value.TypeTag = 1;
+		const FDryRunReport Report = FMonolithReflectionWalker::WriteTree(MakeTree(TEXT("TypeTag"), 2.5), Struct, &Value, nullptr, Strict);
+		TestFalse(TEXT("strict int32 still refuses JSON 2.5"), Report.bWouldApply);
+		TestEqual(TEXT("refused 2.5 left the int32 unchanged"), Value.TypeTag, 1);
+	}
+	{
+		FMonolithPathTestUnionValue Value;
+		const FDryRunReport Report = FMonolithReflectionWalker::WriteTree(MakeTree(TEXT("Float"), 2.0), Struct, &Value, nullptr, Strict);
+		TestTrue(TEXT("strict float accepts JSON 2"), Report.bWouldApply);
+		TestEqual(TEXT("float written"), Value.Float, 2.f);
+	}
+	return true;
+}
+
+// ---------------------------------------------------------------------------
+// A refused strict WriteTree writes nothing, not even its valid fields.
+// ---------------------------------------------------------------------------
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMonolithReflectionWalkerStrictNoPartialWriteTest,
+	"Leviathan.Monolith.Reflection.Path.StrictRefusalWritesNothing",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FMonolithReflectionWalkerStrictNoPartialWriteTest::RunTest(const FString& /*Parameters*/)
+{
+	UScriptStruct* Struct = FMonolithPathTestUnionValue::StaticStruct();
+	auto MakeTree = []()
+	{
+		TSharedPtr<FJsonObject> Tree = MakeShared<FJsonObject>();
+		Tree->SetNumberField(TEXT("TypeTag"), 5.0);
+		Tree->SetStringField(TEXT("Label"), TEXT("Changed"));
+		Tree->SetStringField(TEXT("Float"), TEXT("abc"));
+		return Tree;
+	};
+	auto MakeValue = []()
+	{
+		FMonolithPathTestUnionValue Value;
+		Value.TypeTag = 3;
+		Value.Float = -0.45f;
+		Value.Label = FName(TEXT("Keep"));
+		return Value;
+	};
+
+	{
+		FBulkFillSpec Strict;
+		Strict.bStrict = true;
+		FMonolithPathTestUnionValue Value = MakeValue();
+		const FDryRunReport Report = FMonolithReflectionWalker::WriteTree(MakeTree(), Struct, &Value, nullptr, Strict);
+		TestFalse(TEXT("strict refuses the tree"), Report.bWouldApply);
+		TestEqual(TEXT("one error (Float)"), Report.Errors, 1);
+		TestEqual(TEXT("valid int32 not written"), Value.TypeTag, 3);
+		TestEqual(TEXT("valid FName not written"), Value.Label, FName(TEXT("Keep")));
+		TestEqual(TEXT("bad float not written"), Value.Float, -0.45f);
+	}
+	{
+		// Non-strict keeps its behaviour: valid fields are written, the bad one is reported.
+		FBulkFillSpec Lenient;
+		FMonolithPathTestUnionValue Value = MakeValue();
+		FMonolithReflectionWalker::WriteTree(MakeTree(), Struct, &Value, nullptr, Lenient);
+		TestEqual(TEXT("non-strict writes the int32"), Value.TypeTag, 5);
+		TestEqual(TEXT("non-strict writes the FName"), Value.Label, FName(TEXT("Changed")));
+	}
 	return true;
 }
 

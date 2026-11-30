@@ -226,6 +226,24 @@ namespace
 		return i == Len;
 	}
 
+	// -----------------------------------------------------------------------
+	// JSON has a single number type. SanitizeFloat(2) gives "2.0", which the
+	// strict check above refuses for an integer property (and the import reads
+	// only up to the '.'), so a whole JSON number aimed at an integer property
+	// becomes integer text. Fractions and out-of-range values keep the float
+	// text, so a strict caller still gets "2.5" refused for an int.
+	// -----------------------------------------------------------------------
+	FString MonolithPathWalker_JsonNumberToText(const FProperty* Prop, double Value)
+	{
+		const FNumericProperty* NumProp = CastField<FNumericProperty>(Prop);
+		if (NumProp && NumProp->IsInteger() && FMath::IsFinite(Value) && FMath::FloorToDouble(Value) == Value
+			&& Value >= -9223372036854775808.0 && Value < 9223372036854775808.0)
+		{
+			return FString::Printf(TEXT("%lld"), static_cast<long long>(Value));
+		}
+		return FString::SanitizeFloat(Value);
+	}
+
 	// Recursive worker for ListDefaultedStructFields.
 	void MonolithPathWalker_CollectDefaultedFields(const UStruct* Struct, const void* ValuePtr, const void* DefaultPtr,
 		const FString& Prefix, int32 Depth, TArray<FString>& Out)
@@ -1114,7 +1132,7 @@ void FMonolithReflectionWalker::WriteScalar(FProperty* Prop, void* ValuePtr, con
 	FString ValStr;
 	if (JsonVal->Type == EJson::Number)
 	{
-		ValStr = FString::SanitizeFloat(JsonVal->AsNumber());
+		ValStr = MonolithPathWalker_JsonNumberToText(Prop, JsonVal->AsNumber());
 	}
 	else if (JsonVal->Type == EJson::Boolean)
 	{
@@ -1542,6 +1560,20 @@ FDryRunReport FMonolithReflectionWalker::WriteTree(
 	{
 		Report.bWouldApply = false;
 		return Report;
+	}
+
+	// Strict is all-or-nothing. Fields are written one by one below, so check
+	// the whole tree first on scratch copies (the dry run's walk) and touch
+	// Container only when every field passes. Callers' Transaction.Cancel()
+	// drops the undo record, not values already written.
+	if (Spec.bStrict)
+	{
+		FDryRunReport Check = InspectTree(Tree, TopStruct, Container, Spec);
+		if (Check.Errors > 0)
+		{
+			Check.bWouldApply = false;
+			return Check;
+		}
 	}
 
 	for (const auto& Pair : Tree->Values)
