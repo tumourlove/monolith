@@ -29,10 +29,11 @@ public:
 	 * Registers every static UFUNCTION declared on a class as an action of a namespace, callable as
 	 * <Namespace>_query. Action and param names are the snake_case of the C++ names (the C++ param name stays
 	 * accepted as an alias), descriptions come from the function comment and its @param / @return lines, a param
-	 * with a C++ default is optional, and the UFUNCTION Category becomes the action category. A function may name
-	 * its action itself with meta = (MonolithAction = "my_action"). The class comment becomes the namespace
-	 * description (the first class registered in a namespace sets it), which leads the <Namespace>_query tool
-	 * description: say there what the tools are for and when to use them.
+	 * with a C++ default is optional, and the UFUNCTION Category becomes the action category. UHT records defaults
+	 * only for BlueprintCallable or Exec functions (and meta = (AICallable) from 5.8); elsewhere the param stays
+	 * required. A function may name its action itself with meta = (MonolithAction = "my_action"). The class
+	 * comment becomes the namespace description (the first class registered in a namespace sets it), which leads
+	 * the <Namespace>_query tool description: say there what the tools are for and when to use them.
 	 *
 	 * An FString return holding a JSON object becomes the action result as is; anything else is returned under
 	 * "result". A UKismetSystemLibrary::RaiseScriptError raised during the call fails the action with that message.

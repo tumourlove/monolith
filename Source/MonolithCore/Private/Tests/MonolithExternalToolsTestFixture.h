@@ -1,5 +1,7 @@
 // Fixture for MonolithExternalToolsTest.cpp. UHT cannot place a UCLASS behind WITH_DEV_AUTOMATION_TESTS, so it
-// always compiles; only the tests register it.
+// always compiles; only the tests register it. EchoQuery is BlueprintCallable so UHT records its C++ default, and
+// internal-use so it stays out of the Blueprint palette. Notes live here because UHT folds any comment directly
+// above a UFUNCTION into its ToolTip.
 #pragma once
 
 #include "CoreMinimal.h"
@@ -24,7 +26,7 @@ public:
 	 * result count.
 	 * @return JSON object { query, max }.
 	 */
-	UFUNCTION(Category = "Fixture|Echo")
+	UFUNCTION(BlueprintCallable, Category = "Fixture|Echo", meta = (BlueprintInternalUseOnly = "true"))
 	static FString EchoQuery(const FString& Query, const int32 MaxResults = 10);
 
 	UFUNCTION(meta = (MonolithAction = "sum"))

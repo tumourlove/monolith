@@ -357,7 +357,7 @@ public:
      * @param MaxResults Maximum number of matches.
      * @return JSON array of matches.
      */
-    UFUNCTION(Category = "Knowledge")
+    UFUNCTION(BlueprintCallable, Category = "Knowledge")
     static FString SearchKnowledge(const FString& Query, const int32 MaxResults = 10);
 };
 ```
@@ -407,7 +407,7 @@ What the door derives from the function:
 | Parameter name (`MaxResults`) | Param key, snake_case (`max_results`); the C++ name stays accepted as an alias. A `bFlag` bool drops its prefix (`flag`) |
 | Comment text before the first `@` tag | Action description, with the `@return` text appended |
 | `@param Name ...` lines | Param descriptions |
-| C++ default argument | The param is optional and the schema shows the default; a param without one is required |
+| C++ default argument | The param is optional and the schema shows the default; a param without one is required. Unreal Header Tool records defaults only for `BlueprintCallable` or `Exec` functions (and, from UE 5.8, `meta = (AICallable)`); on a plain `UFUNCTION()` the default is not recorded and the param stays required |
 | `Category` | Action category (the `category` filter of `monolith_discover`) |
 
 How values travel:
