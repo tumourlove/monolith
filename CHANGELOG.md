@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **`UMonolithExternalTools`: register tools without linking Monolith.** A plugin that cannot depend on Monolith (a prebuilt FAB binary, an optional peer) finds `/Script/MonolithCore.MonolithExternalTools` by path and calls `RegisterToolClass(Namespace, ClassPath)` through reflection; every static `UFUNCTION` declared on that class becomes an action of the namespace, with its name, param schema, defaults, descriptions and category derived from the function. An `FString` return holding a JSON object is the action result, `UKismetSystemLibrary::RaiseScriptError` fails the action, and namespaces owned by Monolith or by a linked module can be neither claimed nor removed this way. `meta = (MonolithAction = "...")` on a function names its action explicitly. Modules that link `MonolithCore` are unaffected. See the Sibling Plugin Guide, "Registering without linking Monolith".
+- **Namespace descriptions.** `FMonolithToolRegistry::SetNamespaceDescription(Namespace, Description)` says what a namespace is for. When set, it replaces the generic "Query the <namespace> domain." lead of the `<namespace>_query` tool description in `tools/list`, and `monolith_discover` returns it as `description` (on the namespace row, and on the per-namespace result). No in-tree namespace sets one, so their `tools/list` entries are unchanged; `UMonolithExternalTools` sets it from the registered class's comment.
+
 ## [0.25.0] - 2026-11-20
 
 > **Action count is approximate.** **~1,500+ actions across 27 in-tree namespaces** - query `monolith_discover()` for the live figure.

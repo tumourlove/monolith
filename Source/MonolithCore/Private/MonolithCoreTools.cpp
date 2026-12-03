@@ -384,6 +384,11 @@ FMonolithActionResult FMonolithCoreTools::HandleDiscover(const TSharedPtr<FJsonO
 		}
 
 		Result->SetStringField(TEXT("namespace"), FilterNamespace);
+		const FString NamespaceDescription = Registry.GetNamespaceDescription(FilterNamespace);
+		if (!NamespaceDescription.IsEmpty())
+		{
+			Result->SetStringField(TEXT("description"), NamespaceDescription);
+		}
 		if (!FilterCategory.IsEmpty())
 		{
 			Result->SetStringField(TEXT("category"), FilterCategory);
@@ -491,6 +496,11 @@ FMonolithActionResult FMonolithCoreTools::HandleDiscover(const TSharedPtr<FJsonO
 			TArray<FMonolithActionInfo> Actions = Registry.GetActions(Ns);
 			TSharedPtr<FJsonObject> NsObj = MakeShared<FJsonObject>();
 			NsObj->SetStringField(TEXT("namespace"), Ns);
+			const FString NamespaceDescription = Registry.GetNamespaceDescription(Ns);
+			if (!NamespaceDescription.IsEmpty())
+			{
+				NsObj->SetStringField(TEXT("description"), NamespaceDescription);
+			}
 			NsObj->SetNumberField(TEXT("action_count"), Actions.Num());
 
 			TArray<TSharedPtr<FJsonValue>> ActionNames;

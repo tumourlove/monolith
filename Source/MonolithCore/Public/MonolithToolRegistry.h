@@ -135,6 +135,18 @@ public:
 	/** Check if a specific action exists */
 	bool HasAction(const FString& Namespace, const FString& Action) const;
 
+	/**
+	 * Says what a namespace is for and when to reach for it. Leads the `<namespace>_query` tool description in
+	 * `tools/list` and is returned by `monolith_discover`. A namespace without one keeps the generic text.
+	 * Cleared by UnregisterNamespace. Sent on every `tools/list`, so keep it to a short paragraph.
+	 *
+	 * Thread-safe: takes RegistryLock internally.
+	 */
+	void SetNamespaceDescription(const FString& Namespace, const FString& Description);
+
+	/** Description set through SetNamespaceDescription, or empty. */
+	FString GetNamespaceDescription(const FString& Namespace) const;
+
 	/** Get total number of registered actions */
 	int32 GetActionCount() const;
 
@@ -190,6 +202,9 @@ private:
 
 	/** Survivor A — Map of namespace → dispatcher-level MCP hint annotations. */
 	TMap<FString, FMonolithDispatcherAnnotations> DispatcherAnnotations;
+
+	/** Map of namespace → what the namespace is for (optional). */
+	TMap<FString, FString> NamespaceDescriptions;
 
 	static FString MakeKey(const FString& Namespace, const FString& Action)
 	{
