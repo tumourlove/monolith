@@ -334,6 +334,113 @@ If you have many handler classes, follow the in-tree Monolith convention: one cl
 
 ---
 
+## Registering without linking Monolith
+
+Everything above assumes your module lists `MonolithCore` as a dependency. A module that does cannot load without Monolith, which rules it out for a plugin that ships as a prebuilt binary (FAB) or that treats Monolith as an optional peer. For those, `MonolithCore` exposes `UMonolithExternalTools`: a static function library found by class path and called through reflection. Nothing is linked and no plugin dependency is declared, so the plugin behaves the same with or without Monolith installed.
+
+You hand it a class, and every **static `UFUNCTION`** declared on that class becomes an action of your namespace:
+
+```cpp
+/**
+ * Knowledge and tooling for MyPlugin. Use it whenever a task mentions MyPlugin
+ * or one of its node types.
+ */
+UCLASS()
+class UMyToolLibrary : public UBlueprintFunctionLibrary
+{
+    GENERATED_BODY()
+
+public:
+    /**
+     * Search the knowledge base.
+     * @param Query Free-text description of the problem.
+     * @param MaxResults Maximum number of matches.
+     * @return JSON array of matches.
+     */
+    UFUNCTION(BlueprintCallable, Category = "Knowledge")
+    static FString SearchKnowledge(const FString& Query, const int32 MaxResults = 10);
+};
+```
+
+```cpp
+namespace MyPluginMonolith
+{
+    bool Call(const TCHAR* Command)
+    {
+        UClass* Door = UObjectInitialized()
+            ? FindObject<UClass>(nullptr, TEXT("/Script/MonolithCore.MonolithExternalTools"))
+            : nullptr;
+        return Door && Door->GetDefaultObject()->CallFunctionByNameWithArguments(
+            Command, *GLog, nullptr, /*bForceCallWithNonExec=*/ true);
+    }
+}
+
+void FMyModule::StartupModule()
+{
+    const TCHAR* Register = TEXT("RegisterToolClass myns /Script/MyModule.MyToolLibrary");
+
+    // MonolithCore loads at PostEngineInit and may come up after this module:
+    // try now, and once more when every module is loaded.
+    if (!MyPluginMonolith::Call(Register))
+    {
+        FCoreDelegates::OnAllModuleLoadingPhasesComplete.AddLambda([Register]
+        {
+            MyPluginMonolith::Call(Register);
+        });
+    }
+}
+
+void FMyModule::ShutdownModule()
+{
+    MyPluginMonolith::Call(TEXT("UnregisterNamespace myns"));
+}
+```
+
+That is the whole integration. `myns_query({ action: "search_knowledge", params: { query: "..." } })` now reaches `SearchKnowledge`, and `monolith_discover("myns")` lists it.
+
+What the door derives from the function:
+
+| From | Becomes |
+|---|---|
+| Class comment | Namespace description: it leads the `myns_query` tool description in `tools/list` and is returned by `monolith_discover`. The first class registered in a namespace sets it. It is sent on every `tools/list`, so say what the tools are for and when to use them in a short paragraph |
+| Function name (`SearchKnowledge`) | Action name, snake_case (`search_knowledge`). `meta = (MonolithAction = "search")` on the function names it explicitly, for when the derived name reads badly (`GetHTTPSUrl` gives `get_https_url`, `GetPCGExNode` gives `get_pcg_ex_node`) |
+| Parameter name (`MaxResults`) | Param key, snake_case (`max_results`); the C++ name stays accepted as an alias. A `bFlag` bool drops its prefix (`flag`) |
+| Comment text before the first `@` tag | Action description, with the `@return` text appended |
+| `@param Name ...` lines | Param descriptions |
+| C++ default argument | The param is optional and the schema shows the default; a param without one is required. Unreal Header Tool records defaults only for `BlueprintCallable` or `Exec` functions (and, from UE 5.8, `meta = (AICallable)`); on a plain `UFUNCTION()` the default is not recorded and the param stays required |
+| `Category` | Action category (the `category` filter of `monolith_discover`) |
+
+How values travel:
+
+- **Params** convert through `FJsonObjectConverter`, so numbers, bools, enums (by name), structs (as JSON objects) and arrays work as they do elsewhere in the engine.
+- **An `FString` param accepts a JSON object or array** and receives its text. A tool that takes a document as a string does not force the client to double-encode it.
+- **A `UObject*` or `UClass*` param is an object path**, found or loaded on the spot. A class (`/Script/Module.Class`) or a subobject (`/Game/Path/Asset.Asset:Sub`) is named in full; an asset may use any form the rest of Monolith accepts, such as `/Game/Path/Asset` without the `.Asset` suffix. A path that does not resolve, or resolves to the wrong type, fails the call with `-32602`.
+- **An `FString` return holding a JSON object is the action result as is.** Any other return value lands under `"result"` (a string holding a JSON array is returned as that array, a `UObject*` as its path). Output params (`FString& OutName`) come back under their snake_case names.
+- **`UKismetSystemLibrary::RaiseScriptError(Message)` fails the action** with that message, the same contract Unreal's own Toolset Registry gives a tool author.
+
+Rules the door enforces:
+
+- The namespace is lowercase `[a-z0-9_]`, starts with a letter, and is not `monolith`.
+- A namespace that Monolith, or any module registering through `FMonolithToolRegistry` directly, already owns is refused. Several classes may share one namespace registered through the door.
+- `UnregisterNamespace` only removes namespaces registered through the door.
+- Only functions declared on the class itself are registered, not inherited ones, and only static ones.
+- Both calls run on the game thread, as do the tools.
+
+`RegisterToolClass` returns the number of actions registered (`0` on refusal, with the reason in `LogMonolith`). `CallFunctionByNameWithArguments` does not hand that value back; if you need it, set the parameters and read the return through the `UFunction` yourself, or check the log.
+
+When to prefer which:
+
+| | Linked sibling module | `UMonolithExternalTools` |
+|---|---|---|
+| Needs Monolith to load | Yes | No |
+| Works from a prebuilt binary | Only if Monolith was present at build time | Yes |
+| Handler signature | `FMonolithActionResult(const TSharedPtr<FJsonObject>&)` | Any static `UFUNCTION` |
+| Param schema | Hand-written, full control | Derived from the function |
+| Namespace description | `FMonolithToolRegistry::SetNamespaceDescription` | The class comment |
+| MCP annotations, bulk-fill adapters | Available | Not available |
+
+---
+
 ## Distribution & release discipline
 
 Two distribution scenarios:

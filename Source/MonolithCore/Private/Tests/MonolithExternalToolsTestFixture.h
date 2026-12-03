@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 // Fixture for MonolithExternalToolsTest.cpp. UHT cannot place a UCLASS behind WITH_DEV_AUTOMATION_TESTS, so it
 // always compiles; only the tests register it. EchoQuery is BlueprintCallable so UHT records its C++ default, and
 // internal-use so it stays out of the Blueprint palette. Notes live here because UHT folds any comment directly
@@ -41,6 +42,9 @@ public:
 
 	UFUNCTION()
 	static FString DescribeClass(UClass* Class);
+
+	UFUNCTION()
+	static FString DescribeObject(UObject* Object);
 
 	UFUNCTION()
 	static UClass* GetFixtureClass();

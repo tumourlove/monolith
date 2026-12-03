@@ -1,5 +1,10 @@
+// SPDX-License-Identifier: MIT
+// UMonolithExternalTools: turns the static UFUNCTIONs of a class into registry actions, for plugins that
+// cannot link MonolithCore.
+
 #include "MonolithExternalTools.h"
 
+#include "MonolithAssetUtils.h"
 #include "MonolithJsonUtils.h"
 #include "MonolithToolRegistry.h"
 
@@ -10,6 +15,7 @@
 #include "Serialization/JsonSerializer.h"
 #include "Serialization/JsonWriter.h"
 #include "UObject/Class.h"
+#include "UObject/Package.h"
 #include "UObject/Script.h"
 #include "UObject/SoftObjectPath.h"
 #include "UObject/Stack.h"
@@ -171,8 +177,14 @@ namespace MonolithExternalToolsDetail
 
 		const auto Append = [](FString& Target, const FString& Text)
 		{
-			if (Text.IsEmpty()) { return; }
-			if (!Target.IsEmpty()) { Target.AppendChar(TEXT(' ')); }
+			if (Text.IsEmpty())
+			{
+				return;
+			}
+			if (!Target.IsEmpty())
+			{
+				Target.AppendChar(TEXT(' '));
+			}
 			Target += Text;
 		};
 
@@ -273,20 +285,35 @@ namespace MonolithExternalToolsDetail
 		return Out;
 	}
 
-	/** Finds or loads an object by path without the loader's own warnings: a wrong path is the caller's error to read. */
-	UObject* ResolveObjectPath(const FString& Path)
+	/**
+	 * Finds or loads an object by path. An exact object path (a class, a subobject, an asset named in full)
+	 * resolves as given; anything else is read as an asset path in the forms FMonolithAssetUtils accepts.
+	 */
+	UObject* ResolveObjectPath(const FString& Path, const UClass* ExpectedClass)
 	{
 		const FSoftObjectPath SoftPath(Path);
-		if (UObject* Found = SoftPath.ResolveObject())
+		UObject* Found = SoftPath.ResolveObject();
+		if (!Found)
 		{
-			return Found;
+			Found = StaticLoadObject(UObject::StaticClass(), nullptr, *Path, nullptr, LOAD_NoWarn | LOAD_Quiet);
 		}
-		if (UObject* Loaded = StaticLoadObject(UObject::StaticClass(), nullptr, *Path, nullptr, LOAD_NoWarn | LOAD_Quiet))
+		if (!Found)
 		{
-			return Loaded;
+			// A subobject of a package the load above brought in.
+			Found = SoftPath.ResolveObject();
 		}
-		// A subobject of a package the load above brought in.
-		return SoftPath.ResolveObject();
+
+		// A bare package path finds the package, not its asset. The asset helper drops a ":SubObject" suffix,
+		// so subobject paths stay exact.
+		const bool bWantsAsset = !Found || (Found->IsA<UPackage>() && !ExpectedClass->IsChildOf(UPackage::StaticClass()));
+		if (bWantsAsset && !Path.Contains(TEXT(":")))
+		{
+			if (UObject* Asset = FMonolithAssetUtils::LoadAssetByPath(Path))
+			{
+				return Asset;
+			}
+		}
+		return Found;
 	}
 
 	bool ImportParam(FProperty* Property, void* ValuePtr, const TSharedPtr<FJsonValue>& Value, FString& OutFailure)
@@ -310,7 +337,7 @@ namespace MonolithExternalToolsDetail
 				UObject* Resolved = nullptr;
 				if (!Path.IsEmpty() && Path != TEXT("None"))
 				{
-					Resolved = ResolveObjectPath(Path);
+					Resolved = ResolveObjectPath(Path, ObjectProperty->PropertyClass);
 					if (!Resolved)
 					{
 						OutFailure = FString::Printf(TEXT("no object at '%s'"), *Path);

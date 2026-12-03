@@ -6,6 +6,7 @@
 //   - The param schema carries types, @param descriptions, C++ defaults and the C++ name as an alias.
 //   - Calls convert JSON params, apply C++ defaults, and return a JSON-object string as the result itself.
 //   - A string param accepts a JSON object; an object param resolves a path and rejects a bad one.
+//   - An object param accepts a bare package path for an asset, as the rest of Monolith does.
 //   - Output params come back by name; RaiseScriptError fails the action with its message.
 //   - The class comment becomes the namespace description; MonolithAction metadata renames an action.
 //   - Monolith's own namespaces can be neither claimed nor removed through the door.
@@ -44,6 +45,11 @@ FString UMonolithExternalToolsTestFixture::ReturnText(const FString& Text)
 FString UMonolithExternalToolsTestFixture::DescribeClass(UClass* Class)
 {
 	return GetNameSafe(Class);
+}
+
+FString UMonolithExternalToolsTestFixture::DescribeObject(UObject* Object)
+{
+	return Object ? Object->GetClass()->GetName() : FString(TEXT("None"));
 }
 
 UClass* UMonolithExternalToolsTestFixture::GetFixtureClass()
@@ -125,7 +131,7 @@ bool FMonolithExternalToolsRegisterTest::RunTest(const FString& /*Parameters*/)
 	FMonolithToolRegistry& Registry = FMonolithToolRegistry::Get();
 	{
 		const FScopedFixture Fixture;
-		TestEqual(TEXT("every static UFUNCTION is registered"), Fixture.Count, 8);
+		TestEqual(TEXT("every static UFUNCTION is registered"), Fixture.Count, 9);
 		TestTrue(TEXT("namespace is listed"), Registry.GetNamespaces().Contains(Namespace));
 		TestTrue(TEXT("action name is snake_case"), Registry.HasAction(Namespace, TEXT("echo_query")));
 		TestFalse(TEXT("a non-static function is not a tool"), Registry.HasAction(Namespace, TEXT("not_a_tool")));
@@ -285,6 +291,16 @@ bool FMonolithExternalToolsCallTest::RunTest(const FString& /*Parameters*/)
 		const FMonolithActionResult R = Call(TEXT("describe_class"), Params);
 		TestFalse(TEXT("an unresolved object path fails"), R.bSuccess);
 		TestEqual(TEXT("unresolved path code"), R.ErrorCode, FMonolithJsonUtils::ErrInvalidParams);
+	}
+
+	{
+		const TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
+		Params->SetStringField(TEXT("object"), TEXT("/Engine/BasicShapes/Cube"));
+		const FMonolithActionResult R = Call(TEXT("describe_object"), Params);
+		if (TestTrue(TEXT("an object param accepts a bare package path"), R.bSuccess && R.Result.IsValid()))
+		{
+			TestEqual(TEXT("the asset is found, not its package"), R.Result->GetStringField(TEXT("result")), FString(TEXT("StaticMesh")));
+		}
 	}
 
 	{
