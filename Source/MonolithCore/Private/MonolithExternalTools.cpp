@@ -408,7 +408,7 @@ namespace MonolithExternalToolsDetail
 		return Value;
 	}
 
-	/** Collects UKismetSystemLibrary::RaiseScriptError messages for its lifetime: the tool-author's way to fail a call. */
+	/** Collects UserRaisedError script exceptions (UKismetSystemLibrary::RaiseScriptError) for its lifetime: the tool author's way to fail a call. */
 	struct FScriptErrorCapture
 	{
 		TArray<FString> Errors;

@@ -416,7 +416,7 @@ How values travel:
 - **An `FString` param accepts a JSON object or array** and receives its text. A tool that takes a document as a string does not force the client to double-encode it.
 - **A `UObject*` or `UClass*` param is an object path**, found or loaded on the spot. A class (`/Script/Module.Class`) or a subobject (`/Game/Path/Asset.Asset:Sub`) is named in full; an asset may use any form the rest of Monolith accepts, such as `/Game/Path/Asset` without the `.Asset` suffix. A path that does not resolve, or resolves to the wrong type, fails the call with `-32602`.
 - **An `FString` return holding a JSON object is the action result as is.** Any other return value lands under `"result"` (a string holding a JSON array is returned as that array, a `UObject*` as its path). Output params (`FString& OutName`) come back under their snake_case names.
-- **`UKismetSystemLibrary::RaiseScriptError(Message)` fails the action** with that message, the same contract Unreal's own Toolset Registry gives a tool author.
+- **`UKismetSystemLibrary::RaiseScriptError(Message)` fails the action** with that message, the same contract Unreal's own Toolset Registry gives a tool author. The Engine module exports that function from UE 5.8 only; on 5.7 a C++ tool raises the same exception itself: `FBlueprintCoreDelegates::ThrowScriptException(Frame->Object, *Frame, FBlueprintExceptionInfo(EBlueprintExceptionType::UserRaisedError, Message))`, with `Frame = FFrame::GetThreadLocalTopStackFrame()`.
 
 Rules the door enforces:
 

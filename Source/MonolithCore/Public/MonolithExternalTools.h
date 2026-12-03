@@ -37,7 +37,9 @@ public:
 	 * the <Namespace>_query tool description: say there what the tools are for and when to use them.
 	 *
 	 * An FString return holding a JSON object becomes the action result as is; anything else is returned under
-	 * "result". A UKismetSystemLibrary::RaiseScriptError raised during the call fails the action with that message.
+	 * "result". A UKismetSystemLibrary::RaiseScriptError raised during the call fails the action with that message
+	 * (Engine exports that function from 5.8 only; on 5.7 call FBlueprintCoreDelegates::ThrowScriptException with
+	 * EBlueprintExceptionType::UserRaisedError).
 	 *
 	 * @param Namespace Lowercase [a-z0-9_], starting with a letter. A namespace Monolith or a linked module already
 	 *                  owns is refused; several classes may share one namespace registered through this door.

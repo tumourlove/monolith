@@ -7,7 +7,7 @@
 //   - Calls convert JSON params, apply C++ defaults, and return a JSON-object string as the result itself.
 //   - A string param accepts a JSON object; an object param resolves a path and rejects a bad one.
 //   - An object param accepts a bare package path for an asset, as the rest of Monolith does.
-//   - Output params come back by name; RaiseScriptError fails the action with its message.
+//   - Output params come back by name; a raised script error fails the action with its message.
 //   - The class comment becomes the namespace description; MonolithAction metadata renames an action.
 //   - Monolith's own namespaces can be neither claimed nor removed through the door.
 
@@ -16,9 +16,11 @@
 #include "MonolithExternalToolsTestFixture.h"
 #include "MonolithJsonUtils.h"
 #include "MonolithToolRegistry.h"
+#include "Blueprint/BlueprintExceptionInfo.h"
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
-#include "Kismet/KismetSystemLibrary.h"
+#include "UObject/Script.h"
+#include "UObject/Stack.h"
 
 #pragma region UMonolithExternalToolsTestFixture
 
@@ -65,7 +67,12 @@ void UMonolithExternalToolsTestFixture::SplitFlag(const FString& Name, const boo
 
 FString UMonolithExternalToolsTestFixture::AlwaysFails()
 {
-	UKismetSystemLibrary::RaiseScriptError(TEXT("fixture failure"));
+	// What UKismetSystemLibrary::RaiseScriptError does; Engine exports that function from 5.8 only.
+	if (FFrame* TopFrame = FFrame::GetThreadLocalTopStackFrame())
+	{
+		const FBlueprintExceptionInfo Info(EBlueprintExceptionType::UserRaisedError, FText::FromString(TEXT("fixture failure")));
+		FBlueprintCoreDelegates::ThrowScriptException(TopFrame->Object, *TopFrame, Info);
+	}
 	return TEXT("{}");
 }
 
@@ -325,7 +332,7 @@ bool FMonolithExternalToolsCallTest::RunTest(const FString& /*Parameters*/)
 
 	{
 		const FMonolithActionResult R = Call(TEXT("always_fails"));
-		TestFalse(TEXT("RaiseScriptError fails the action"), R.bSuccess);
+		TestFalse(TEXT("a raised script error fails the action"), R.bSuccess);
 		TestTrue(TEXT("the raised message is the error"), R.ErrorMessage.Contains(TEXT("fixture failure")));
 	}
 
