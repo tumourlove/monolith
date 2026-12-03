@@ -33,8 +33,9 @@ public:
 	 * with a C++ default is optional, and the UFUNCTION Category becomes the action category. UHT records defaults
 	 * only for BlueprintCallable or Exec functions (and meta = (AICallable) from 5.8); elsewhere the param stays
 	 * required. A function may name its action itself with meta = (MonolithAction = "my_action"). The class
-	 * comment becomes the namespace description (the first class registered in a namespace sets it), which leads
-	 * the <Namespace>_query tool description: say there what the tools are for and when to use them.
+	 * comment becomes the namespace description (the first class registered in a namespace sets it): say there
+	 * what the tools are for and when to use them. monolith_discover returns it whole; the <Namespace>_query tool
+	 * description carries only its first sentence, 150 chars at most, so make that sentence stand on its own.
 	 *
 	 * An FString return holding a JSON object becomes the action result as is; anything else is returned under
 	 * "result". A UKismetSystemLibrary::RaiseScriptError raised during the call fails the action with that message

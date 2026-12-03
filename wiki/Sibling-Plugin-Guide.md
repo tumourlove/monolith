@@ -402,7 +402,7 @@ What the door derives from the function:
 
 | From | Becomes |
 |---|---|
-| Class comment | Namespace description: it leads the `myns_query` tool description in `tools/list` and is returned by `monolith_discover`. The first class registered in a namespace sets it. It is sent on every `tools/list`, so say what the tools are for and when to use them in a short paragraph |
+| Class comment | Namespace description, returned whole by `monolith_discover`. The first class registered in a namespace sets it. `tools/list` is sent to the client on every session, so the `myns_query` tool description carries only its first sentence, 150 characters at most (`...` when trimmed): open with a sentence that says on its own what the tools are for |
 | Function name (`SearchKnowledge`) | Action name, snake_case (`search_knowledge`). `meta = (MonolithAction = "search")` on the function names it explicitly, for when the derived name reads badly (`GetHTTPSUrl` gives `get_https_url`, `GetPCGExNode` gives `get_pcg_ex_node`) |
 | Parameter name (`MaxResults`) | Param key, snake_case (`max_results`); the C++ name stays accepted as an alias. A `bFlag` bool drops its prefix (`flag`) |
 | Comment text before the first `@` tag | Action description, with the `@return` text appended |

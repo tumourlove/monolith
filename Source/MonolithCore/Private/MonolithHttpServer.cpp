@@ -4,6 +4,7 @@
 #include "Serialization/JsonSerializer.h"
 #include "Policies/CondensedJsonPrintPolicy.h"
 #include "MonolithCoreModule.h"
+#include "MonolithCoreTools.h"
 #include "MonolithJsonUtils.h"
 #include "MonolithToolRegistry.h"
 #include "MonolithSettings.h"
@@ -579,8 +580,9 @@ TSharedPtr<FJsonObject> FMonolithHttpServer::HandleToolsList(const TSharedPtr<FJ
 				ActionNames.Add(ActionInfo.Action);
 			}
 
-			// A namespace that says what it is for leads with that; the rest keep the generic line.
-			FString Purpose = Registry.GetNamespaceDescription(Namespace);
+			// A namespace that says what it is for leads with the one-line form of that (monolith_discover
+			// returns it whole); the rest keep the generic line.
+			FString Purpose = FMonolithCoreTools::TerseDescription(Registry.GetNamespaceDescription(Namespace));
 			if (Purpose.IsEmpty())
 			{
 				Purpose = FString::Printf(TEXT("Query the %s domain."), *Namespace);

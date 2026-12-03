@@ -117,6 +117,11 @@ static FString MonolithTerseOneLineDescription(const FString& Full)
 	return Trimmed;
 }
 
+FString FMonolithCoreTools::TerseDescription(const FString& Full)
+{
+	return MonolithTerseOneLineDescription(Full);
+}
+
 void FMonolithCoreTools::RegisterAll()
 {
 	FMonolithToolRegistry& Registry = FMonolithToolRegistry::Get();

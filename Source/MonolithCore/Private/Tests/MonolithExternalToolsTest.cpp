@@ -9,9 +9,11 @@
 //   - An object param accepts a bare package path for an asset, as the rest of Monolith does.
 //   - Output params come back by name; a raised script error fails the action with its message.
 //   - The class comment becomes the namespace description; MonolithAction metadata renames an action.
+//   - tools/list leads with the one-line form of a namespace description; the registry keeps it whole.
 //   - Monolith's own namespaces can be neither claimed nor removed through the door.
 
 #include "Misc/AutomationTest.h"
+#include "MonolithCoreTools.h"
 #include "MonolithExternalTools.h"
 #include "MonolithExternalToolsTestFixture.h"
 #include "MonolithJsonUtils.h"
@@ -149,6 +151,13 @@ bool FMonolithExternalToolsRegisterTest::RunTest(const FString& /*Parameters*/)
 
 		const FString Purpose(TEXT("Fixture tools for the external-tools automation tests."));
 		TestEqual(TEXT("the class comment is the namespace description"), Registry.GetNamespaceDescription(Namespace), Purpose);
+
+		// tools/list leads with the one-line form, so a long description cannot crowd every listing.
+		TestEqual(TEXT("a short description is its own tools/list lead"), FMonolithCoreTools::TerseDescription(Purpose), Purpose);
+		const FString LongPurpose(TEXT("Says what the fixture namespace is for in a first sentence that runs well past the cap that tools/list applies to a namespace description, so that the trimmed form has to stop early. Only discover returns this second sentence."));
+		const FString Lead = FMonolithCoreTools::TerseDescription(LongPurpose);
+		TestTrue(TEXT("a long description is capped for tools/list"), Lead.Len() <= 153 && Lead.EndsWith(TEXT("...")));
+		TestTrue(TEXT("the capped lead is the start of the description"), LongPurpose.StartsWith(Lead.LeftChop(3)));
 
 		const TSharedPtr<FJsonObject> DiscoverParams = MakeShared<FJsonObject>();
 		DiscoverParams->SetStringField(TEXT("namespace"), Namespace);

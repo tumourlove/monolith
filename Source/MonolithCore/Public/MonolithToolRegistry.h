@@ -136,9 +136,10 @@ public:
 	bool HasAction(const FString& Namespace, const FString& Action) const;
 
 	/**
-	 * Says what a namespace is for and when to reach for it. Leads the `<namespace>_query` tool description in
-	 * `tools/list` and is returned by `monolith_discover`. A namespace without one keeps the generic text.
-	 * Cleared by UnregisterNamespace. Sent on every `tools/list`, so keep it to a short paragraph.
+	 * Says what a namespace is for and when to reach for it. `monolith_discover` returns it whole; `tools/list`
+	 * leads the `<namespace>_query` tool description with its one-line form only (first sentence, 150 chars at
+	 * most), so open with a sentence that stands on its own. A namespace without one keeps the generic text.
+	 * Cleared by UnregisterNamespace.
 	 *
 	 * Thread-safe: takes RegistryLock internally.
 	 */
