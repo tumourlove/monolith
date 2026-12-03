@@ -4,6 +4,7 @@
 #include "Serialization/JsonSerializer.h"
 #include "Policies/CondensedJsonPrintPolicy.h"
 #include "MonolithCoreModule.h"
+#include "MonolithCoreTools.h"
 #include "MonolithJsonUtils.h"
 #include "MonolithToolRegistry.h"
 #include "MonolithSettings.h"
@@ -579,9 +580,16 @@ TSharedPtr<FJsonObject> FMonolithHttpServer::HandleToolsList(const TSharedPtr<FJ
 				ActionNames.Add(ActionInfo.Action);
 			}
 
+			// A namespace that says what it is for leads with the one-line form of that (monolith_discover
+			// returns it whole); the rest keep the generic line.
+			FString Purpose = FMonolithCoreTools::TerseDescription(Registry.GetNamespaceDescription(Namespace));
+			if (Purpose.IsEmpty())
+			{
+				Purpose = FString::Printf(TEXT("Query the %s domain."), *Namespace);
+			}
 			const FString Description = FString::Printf(
-				TEXT("Query the %s domain. Call monolith_discover(\"%s\") for the action list (name + description); pass detail=true or call describe_query action_schema for an action's full param schema."),
-				*Namespace, *Namespace);
+				TEXT("%s Call monolith_discover(\"%s\") for the action list (name + description); pass detail=true or call describe_query action_schema for an action's full param schema."),
+				*Purpose, *Namespace);
 			Tool->SetStringField(TEXT("description"), Description);
 
 			// Build input schema

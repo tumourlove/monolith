@@ -198,6 +198,26 @@ void FMonolithToolRegistry::UnregisterNamespace(const FString& Namespace)
 		UE_LOG(LogMonolith, Log, TEXT("Unregistered namespace: %s (%d actions)"), *Namespace, Keys->Num());
 		NamespaceActions.Remove(Namespace);
 	}
+	NamespaceDescriptions.Remove(Namespace);
+}
+
+void FMonolithToolRegistry::SetNamespaceDescription(const FString& Namespace, const FString& Description)
+{
+	FScopeLock Lock(&RegistryLock);
+	if (Description.IsEmpty())
+	{
+		NamespaceDescriptions.Remove(Namespace);
+	}
+	else
+	{
+		NamespaceDescriptions.Add(Namespace, Description);
+	}
+}
+
+FString FMonolithToolRegistry::GetNamespaceDescription(const FString& Namespace) const
+{
+	FScopeLock Lock(&RegistryLock);
+	return NamespaceDescriptions.FindRef(Namespace);
 }
 
 FMonolithActionResult FMonolithToolRegistry::ExecuteAction(
