@@ -143,8 +143,8 @@ void FMonolithSourceActions::RegisterAll()
 		FMonolithActionHandler::CreateStatic(&FMonolithSourceActions::HandleGetClassHierarchy),
 		FParamSchemaBuilder()
 			.Required(TEXT("symbol"), TEXT("string"), TEXT("Class name"))
-			.Optional(TEXT("direction"), TEXT("string"), TEXT("Direction: up (parents) or down (children)"), TEXT("both"))
-			.Optional(TEXT("depth"), TEXT("integer"), TEXT("Max hierarchy depth"), TEXT("5"))
+			.Optional(TEXT("direction"), TEXT("string"), TEXT("up (ancestors), down (descendants), or both"), TEXT("both"))
+			.Optional(TEXT("depth"), TEXT("integer"), TEXT("Maximum inheritance edges from the root. 1 returns direct relatives."), TEXT("5"))
 			.Build());
 
 	Registry.RegisterAction(TEXT("source"), TEXT("get_module_info"),
@@ -1322,7 +1322,6 @@ void FMonolithSourceActions::WalkDescendants(FMonolithSourceDatabase* DB, int64 
 	Visited.Add(SymId);
 
 	TArray<FMonolithSourceInheritance> Children = DB->GetChildren(SymId);
-	if (Indent >= MaxDepth && Children.Num() > 0) { Counter.Truncated += Children.Num(); return; }
 
 	for (const auto& C : Children)
 	{
@@ -1344,8 +1343,22 @@ FMonolithActionResult FMonolithSourceActions::HandleGetClassHierarchy(const TSha
 	}
 
 	FString ClassName = Params->HasField(TEXT("symbol")) ? Params->GetStringField(TEXT("symbol")) : Params->GetStringField(TEXT("class_name"));
-	FString Direction = Params->HasField(TEXT("direction")) ? Params->GetStringField(TEXT("direction")) : TEXT("both");
-	int32 Depth = Params->HasField(TEXT("depth")) ? static_cast<int32>(Params->GetNumberField(TEXT("depth"))) : 1;
+	const FString Direction = Params->HasField(TEXT("direction")) ? Params->GetStringField(TEXT("direction")) : TEXT("both");
+	const bool bUp = Direction == TEXT("up") || Direction == TEXT("ancestors") || Direction == TEXT("both");
+	const bool bDown = Direction == TEXT("down") || Direction == TEXT("descendants") || Direction == TEXT("both");
+	if (!bUp && !bDown)
+	{
+		return FMonolithActionResult::Error(TEXT("Invalid direction. Use up, down, both, ancestors or descendants."), FMonolithJsonUtils::ErrInvalidParams);
+	}
+
+	double RequestedDepth = 5;
+	if (Params->HasField(TEXT("depth")) &&
+		(!Params->HasTypedField<EJson::Number>(TEXT("depth")) || !Params->TryGetNumberField(TEXT("depth"), RequestedDepth)
+		|| !FMath::IsFinite(RequestedDepth) || RequestedDepth < 1 || RequestedDepth > MAX_int32 || FMath::FloorToDouble(RequestedDepth) != RequestedDepth))
+	{
+		return FMonolithActionResult::Error(TEXT("Invalid depth. Use a positive integer."), FMonolithJsonUtils::ErrInvalidParams);
+	}
+	const int32 Depth = static_cast<int32>(RequestedDepth);
 
 	TArray<FMonolithSourceSymbol> Symbols = DB->GetSymbolsByName(ClassName, TEXT("class"));
 	if (Symbols.Num() == 0) Symbols = DB->GetSymbolsByName(ClassName, TEXT("struct"));
@@ -1389,25 +1402,25 @@ FMonolithActionResult FMonolithSourceActions::HandleGetClassHierarchy(const TSha
 
 	FHierarchyCounter Counter;
 
-	if (Direction == TEXT("ancestors") || Direction == TEXT("both"))
+	if (bUp)
 	{
 		Lines.Add(TEXT("\nAncestors:"));
 		TSet<int64> Visited;
 		WalkAncestors(DB, Sym.Id, Lines, 1, Depth, Counter, Visited);
-		bool bHasAncestors = false;
-		for (const FString& L : Lines) { if (L.Contains(TEXT("<-"))) { bHasAncestors = true; break; } }
-		if (!bHasAncestors) Lines.Add(TEXT("  (none)"));
+		if (Counter.Shown == 0) Lines.Add(TEXT("  (none)"));
 	}
 
-	if (Direction == TEXT("descendants") || Direction == TEXT("both"))
+	if (bDown)
 	{
 		Lines.Add(TEXT("\nDescendants:"));
+		const int32 Before = Counter.Shown + Counter.Truncated;
 		TSet<int64> Visited;
 		WalkDescendants(DB, Sym.Id, Lines, 1, Depth, Counter, Visited);
-		if (Counter.Truncated > 0)
-		{
-			Lines.Add(FString::Printf(TEXT("\n  ... and %d more (increase depth to see all)"), Counter.Truncated));
-		}
+		if (Counter.Shown + Counter.Truncated == Before) Lines.Add(TEXT("  (none)"));
+	}
+	if (Counter.Truncated > 0)
+	{
+		Lines.Add(FString::Printf(TEXT("\n  ... result limited to %d relatives. Query a narrower branch."), Counter.Limit));
 	}
 
 	FString ResultText = FString::Join(Lines, TEXT("\n"));

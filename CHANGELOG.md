@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- `source_query` now honors `up` and `down` in `get_class_hierarchy` and keeps `ancestors` and `descendants` as aliases. Depth 1 includes direct children, and omitting depth uses the documented default of 5. Invalid directions and depths now return parameter errors.
+
 ## [0.25.0] - 2026-11-20
 
 > **Action count is approximate.** **~1,500+ actions across 27 in-tree namespaces** - query `monolith_discover()` for the live figure.
