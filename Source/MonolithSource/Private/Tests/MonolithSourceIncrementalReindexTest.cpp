@@ -6,8 +6,8 @@
 // still on disk had their symbols, includes, source chunks and deprecations
 // duplicated. InsertFile/InsertModule also resolved an existing row's id through
 // sqlite3_last_insert_rowid() after an ignored INSERT, which returns an unrelated
-// rowid. The indexer now purges the project's Source/ and Plugins/ trees before
-// re-indexing them, and the insert helpers look the row up first.
+// rowid. These tests check both removal of stale rows and retention of unchanged
+// files across project and plugin edits.
 //
 // Tests use disposable DBs and staged corpora under AutomationTransientDir(),
 // never the real EngineSource.db.
@@ -61,7 +61,9 @@ namespace MonolithSourceIncrementalTestDetail
 		Indexer.SetDatabasePath(DbPath);
 		Indexer.SetCleanBuild(bClean);
 		Indexer.SetIndexProjectSource(true);
-		return Indexer.RunSynchronous();
+		int32 CompletionErrors = -1;
+		Indexer.OnComplete.AddLambda([&](int32, int32, int32 Errors) { CompletionErrors = Errors; });
+		return Indexer.RunSynchronous() && CompletionErrors == 0;
 	}
 }
 
@@ -218,6 +220,89 @@ bool FMonolithSourceIncrementalProjectPurgeTest::RunTest(const FString& /*Parame
 	TestEqual(TEXT("no orphan references"),
 		QueryScalar(DB, TEXT("SELECT COUNT(*) FROM \"references\" WHERE file_id NOT IN (SELECT id FROM files) OR (from_symbol_id <> 0 AND from_symbol_id NOT IN (SELECT id FROM symbols)) OR to_symbol_id NOT IN (SELECT id FROM symbols);")), int64(0));
 
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMonolithSourceIncrementalProjectDeltaTest,
+	"Monolith.Source.IncrementalReindex.ProjectDelta",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FMonolithSourceIncrementalProjectDeltaTest::RunTest(const FString& /*Parameters*/)
+{
+	using namespace MonolithSourceIncrementalTestDetail;
+
+	const FString Root = FPaths::ConvertRelativePathToFull(FPaths::Combine(
+		FPaths::AutomationTransientDir(), TEXT("MonolithSourceIncrementalTests"),
+		FGuid::NewGuid().ToString(EGuidFormats::Digits)));
+	const FString ProjectDir = Root / TEXT("Project");
+	const FString ModuleDir = ProjectDir / TEXT("Source/Consumer");
+	const FString PluginDir = ProjectDir / TEXT("Plugins/Provider/Source/Provider");
+	const FString Header = PluginDir / TEXT("Provider.h");
+	const FString DbPath = Root / TEXT("EngineSource.db");
+	IFileManager& Files = IFileManager::Get();
+	FMonolithSourceDatabase DB;
+	ON_SCOPE_EXIT
+	{
+		DB.Close();
+		Files.DeleteDirectory(*Root, false, true);
+	};
+
+	auto WriteProvider = [&Header](const TCHAR* Marker)
+	{
+		return WriteLines(Header, { TEXT("class FProvided"), TEXT("{"), TEXT("};"),
+			Marker, TEXT("{"), TEXT("};") });
+	};
+	auto Refresh = [&]()
+	{
+		DB.Close();
+		return RunIndex(ProjectDir, DbPath, false) && DB.Open(DbPath);
+	};
+	if (!Files.MakeDirectory(*ModuleDir, true) || !Files.MakeDirectory(*PluginDir, true)
+		|| !WriteLines(ModuleDir / TEXT("Consumer.h"), { TEXT("class FConsumer"), TEXT("{"),
+			TEXT("    FProvided* Current;"), TEXT("    FFuture* Later;"), TEXT("};") })
+		|| !WriteProvider(TEXT("class FOldMarker"))
+		|| !RunIndex(ProjectDir, DbPath, true) || !Refresh())
+	{
+		AddError(TEXT("Could not stage the project and plugin index"));
+		return false;
+	}
+
+	const TCHAR* Consumer = TEXT("SELECT id FROM files WHERE path LIKE '%Consumer.h';");
+	const TCHAR* Provider = TEXT("SELECT id FROM files WHERE path LIKE '%Provider.h';");
+	const TCHAR* Target = TEXT("SELECT id FROM symbols WHERE name = 'FProvided';");
+	const TCHAR* Links = TEXT("SELECT COUNT(*) FROM \"references\" r JOIN files f ON f.id = r.file_id ")
+		TEXT("JOIN symbols s ON s.id = r.to_symbol_id WHERE f.path LIKE '%Consumer.h' AND r.ref_kind = 'type' ")
+		TEXT("AND s.name IN ('FProvided', 'FFuture');");
+	const int64 ConsumerId = QueryScalar(DB, Consumer);
+	const int64 ProviderId = QueryScalar(DB, Provider);
+	const int64 TargetId = QueryScalar(DB, Target);
+	TestTrue(TEXT("Both files and the target are indexed"), ConsumerId > 0 && ProviderId > 0 && TargetId > 0);
+	TestEqual(TEXT("Initial type link"), QueryScalar(DB, Links), int64(1));
+	if (!TestTrue(TEXT("No-op refresh"), Refresh())) return false;
+	TestEqual(TEXT("Project file retained"), QueryScalar(DB, Consumer), ConsumerId);
+	TestEqual(TEXT("Plugin file retained"), QueryScalar(DB, Provider), ProviderId);
+	TestEqual(TEXT("Plugin symbol retained"), QueryScalar(DB, Target), TargetId);
+
+	// Same size and timestamp. Only the contents distinguish these revisions.
+	const FDateTime OriginalTime = Files.GetTimeStamp(*Header);
+	if (!TestTrue(TEXT("Edit plugin header"), WriteProvider(TEXT("class FNewMarker"))
+		&& Files.SetTimeStamp(*Header, OriginalTime) && Refresh())) return false;
+	TestEqual(TEXT("Unedited consumer retained"), QueryScalar(DB, Consumer), ConsumerId);
+	TestEqual(TEXT("Old marker gone"), QueryScalar(DB, TEXT("SELECT COUNT(*) FROM symbols WHERE name='FOldMarker';")), int64(0));
+	TestEqual(TEXT("New marker found"), QueryScalar(DB, TEXT("SELECT COUNT(*) FROM symbols WHERE name='FNewMarker';")), int64(1));
+	TestEqual(TEXT("Consumer still points to the edited provider"), QueryScalar(DB, Links), int64(1));
+
+	if (!TestTrue(TEXT("Remove provider"), Files.Delete(*Header, true, true) && Refresh())) return false;
+	TestEqual(TEXT("Provider removed"), QueryScalar(DB, Provider), int64(-1));
+	TestEqual(TEXT("Consumer link removed"), QueryScalar(DB, Links), int64(0));
+	TestEqual(TEXT("No stale targets"), QueryScalar(DB,
+		TEXT("SELECT COUNT(*) FROM \"references\" WHERE to_symbol_id NOT IN (SELECT id FROM symbols);")), int64(0));
+
+	if (!TestTrue(TEXT("Add previously missing type"), WriteLines(PluginDir / TEXT("Future.h"),
+		{ TEXT("class FFuture"), TEXT("{"), TEXT("};") }) && Refresh())) return false;
+	TestEqual(TEXT("Unchanged consumer resolves the new type"), QueryScalar(DB, Links), int64(1));
+	TestEqual(TEXT("Consumer retained through removal and addition"), QueryScalar(DB, Consumer), ConsumerId);
 	return true;
 }
 

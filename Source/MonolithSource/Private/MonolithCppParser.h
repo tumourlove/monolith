@@ -30,6 +30,7 @@ struct FParsedFileResult
 	TArray<FParsedSourceSymbol> Symbols;
 	TArray<FString> Includes;
 	TArray<FString> SourceLines;
+	bool bReadSucceeded = false;
 };
 
 // ============================================================

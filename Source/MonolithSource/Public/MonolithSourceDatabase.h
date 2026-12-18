@@ -181,6 +181,7 @@ public:
 	bool BeginTransaction();
 	bool CommitTransaction();
 	bool RollbackTransaction();
+	bool HasWriteError() const { return bWriteError; }
 
 	int64 InsertModule(const FString& Name, const FString& Path, const FString& ModuleType, const FString& BuildCsPath = TEXT(""));
 	int64 InsertFile(const FString& FilePath, int64 ModuleId, const FString& FileType, int32 LineCount, double LastModified);
@@ -217,20 +218,22 @@ public:
 
 	// --- Incremental indexing support ---
 	int32 LoadExistingSymbols(TMap<FString, int64>& OutSymbolNameToId, TMap<FString, int64>& OutClassNameToId,
-		TMap<FString, TPair<int32,int32>>& OutSymbolSpans, TMap<FString, TPair<int32,int32>>& OutClassSpans);
+		TMap<FString, TPair<int32,int32>>& OutSymbolSpans, TMap<FString, TPair<int32,int32>>& OutClassSpans, bool bExcludeRetained = false);
 
 	/**
-	 * Delete every indexed file whose path lies under one of RootDirs, together with
+	 * Delete indexed files under RootDirs except those in Keep, together with
 	 * all rows derived from those files: symbols (symbols_fts follows via the
 	 * symbols_ad trigger), references, inheritance, includes, source_fts chunks and
 	 * symbol_deprecations. Surviving symbols whose parent_symbol_id pointed into the
 	 * purged set are re-parented to NULL, and modules under the roots that are left
-	 * with no files are removed. Runs in a single transaction.
+	 * with no files are removed. Uses a savepoint inside a project refresh.
+	 * Floors are lower bounds recorded before inserting the project rows.
 	 *
 	 * Paths are compared with backslashes folded to '/' and ASCII case-insensitively.
 	 * Returns the number of files purged, or -1 on failure (transaction rolled back).
 	 */
-	int32 PurgeFilesUnderPaths(const TArray<FString>& RootDirs);
+	int32 PurgeFilesUnderPaths(const TArray<FString>& RootDirs, const TSet<int64>* Keep = nullptr,
+		int64 ChunkFloor = 0, int64 RefFloor = 0, int64 IncludeFloor = 0);
 
 private:
 	FMonolithSourceSymbol ReadSymbolFromStatement(FSQLitePreparedStatement& Stmt);
@@ -238,5 +241,6 @@ private:
 
 	FSQLiteDatabase* Database = nullptr;
 	FString CachedDbPath;
+	bool bWriteError = false;
 	mutable FCriticalSection DbLock;
 };

@@ -22,8 +22,11 @@ class FMonolithReferenceBuilder
 public:
 	FMonolithReferenceBuilder(FMonolithSourceDatabase& InDB, const TMap<FString, int64>& InSymbolMap);
 
-	/** Extract references from a single file. Returns count of refs inserted. */
-	int32 ExtractReferences(const FString& FilePath, int64 FileId);
+	/**
+	 * Returns the reference count. When supplied, OutLookups records this file's
+	 * name probes (including misses as 0) and a read failure returns -1.
+	 */
+	int32 ExtractReferences(const FString& FilePath, int64 FileId, TMap<FString, int64>* OutLookups = nullptr);
 
 private:
 	/** Strip comments and string literals to avoid false positives. */
@@ -40,4 +43,5 @@ private:
 
 	FMonolithSourceDatabase& DB;
 	const TMap<FString, int64>& SymbolMap;
+	TMap<FString, int64>* FileLookups = nullptr;
 };

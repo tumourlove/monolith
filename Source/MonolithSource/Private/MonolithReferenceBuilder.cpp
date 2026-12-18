@@ -18,13 +18,18 @@ FMonolithReferenceBuilder::FMonolithReferenceBuilder(FMonolithSourceDatabase& In
 // ExtractReferences — main entry point
 // ============================================================
 
-int32 FMonolithReferenceBuilder::ExtractReferences(const FString& FilePath, int64 FileId)
+int32 FMonolithReferenceBuilder::ExtractReferences(const FString& FilePath, int64 FileId, TMap<FString, int64>* OutLookups)
 {
+	if (OutLookups)
+	{
+		OutLookups->Reset();
+	}
+
 	FString Source;
 	if (!FFileHelper::LoadFileToString(Source, *FilePath))
 	{
 		UE_LOG(LogMonolithSource, Warning, TEXT("ReferenceBuilder: failed to read %s"), *FilePath);
-		return 0;
+		return OutLookups ? -1 : 0;
 	}
 
 	// Strip UE macros first, then comments/strings — same pipeline as the first-pass parser
@@ -34,8 +39,10 @@ int32 FMonolithReferenceBuilder::ExtractReferences(const FString& FilePath, int6
 	TArray<FString> Lines;
 	Clean.ParseIntoArray(Lines, TEXT("\n"), false);
 
+	FileLookups = OutLookups;
 	const int32 CallCount = ExtractCallReferences(Lines, FileId);
 	const int32 TypeCount = ExtractTypeReferences(Lines, FileId);
+	FileLookups = nullptr;
 
 	return CallCount + TypeCount;
 }
@@ -430,7 +437,18 @@ int64 FMonolithReferenceBuilder::ResolveSymbol(const FString& Name) const
 		return 0;
 	}
 
-	const int64* Found = SymbolMap.Find(Name);
+	// A new qualified match can supersede a previous short-name fallback.
+	auto Probe = [this](const FString& Key)
+	{
+		const int64* Id = SymbolMap.Find(Key);
+		if (FileLookups)
+		{
+			FileLookups->Add(Key, Id ? *Id : 0);
+		}
+		return Id;
+	};
+
+	const int64* Found = Probe(Name);
 	if (Found)
 	{
 		return *Found;
@@ -441,7 +459,7 @@ int64 FMonolithReferenceBuilder::ResolveSymbol(const FString& Name) const
 	if (Name.FindLastChar(TEXT(':'), ColonIdx) && ColonIdx + 1 < Name.Len())
 	{
 		const FString ShortName = Name.Mid(ColonIdx + 1);
-		Found = SymbolMap.Find(ShortName);
+		Found = Probe(ShortName);
 		if (Found)
 		{
 			return *Found;

@@ -929,6 +929,7 @@ int32 FMonolithSourceDatabase::CountSourceFTSFiltered(const FString& Query, cons
 
 bool FMonolithSourceDatabase::OpenForWriting(const FString& DbPath)
 {
+	bWriteError = false;
 	FScopeLock Lock(&DbLock);
 
 	if (Database)
@@ -1139,7 +1140,7 @@ int64 FMonolithSourceDatabase::InsertModule(const FString& Name, const FString& 
 			UpdStmt.SetBindingValueByIndex(1, ModuleType);
 			UpdStmt.SetBindingValueByIndex(2, BuildCsPath);
 			UpdStmt.SetBindingValueByIndex(3, ExistingId);
-			UpdStmt.Step();
+			if (UpdStmt.Step() != ESQLitePreparedStatementStepResult::Done) bWriteError = true;
 			return ExistingId;
 		}
 	}
@@ -1191,7 +1192,7 @@ int64 FMonolithSourceDatabase::InsertFile(const FString& FilePath, int64 ModuleI
 			UpdStmt.SetBindingValueByIndex(3, static_cast<int64>(LineCount));
 			UpdStmt.SetBindingValueByIndex(4, LastModified);
 			UpdStmt.SetBindingValueByIndex(5, ExistingId);
-			UpdStmt.Step();
+			if (UpdStmt.Step() != ESQLitePreparedStatementStepResult::Done) bWriteError = true;
 			return ExistingId;
 		}
 	}
@@ -1257,7 +1258,7 @@ int64 FMonolithSourceDatabase::InsertSymbol(
 	Stmt.SetBindingValueByIndex(10, Docstring);
 	Stmt.SetBindingValueByIndex(11, static_cast<int64>(bIsUEMacro ? 1 : 0));
 
-	Stmt.Step();
+	if (Stmt.Step() != ESQLitePreparedStatementStepResult::Done) { bWriteError = true; return 0; }
 
 	return Database->GetLastInsertRowId();
 }
@@ -1272,7 +1273,7 @@ void FMonolithSourceDatabase::InsertInheritance(int64 ChildId, int64 ParentId)
 	Stmt.Create(*Database, TEXT("INSERT OR IGNORE INTO inheritance (child_id, parent_id) VALUES (?, ?);"));
 	Stmt.SetBindingValueByIndex(1, ChildId);
 	Stmt.SetBindingValueByIndex(2, ParentId);
-	Stmt.Step();
+	if (Stmt.Step() != ESQLitePreparedStatementStepResult::Done) bWriteError = true;
 }
 
 void FMonolithSourceDatabase::InsertReference(int64 FromSymbolId, int64 ToSymbolId, const FString& RefKind, int64 FileId, int32 Line)
@@ -1294,7 +1295,7 @@ void FMonolithSourceDatabase::InsertReference(int64 FromSymbolId, int64 ToSymbol
 	}
 
 	Stmt.SetBindingValueByIndex(5, static_cast<int64>(Line));
-	Stmt.Step();
+	if (Stmt.Step() != ESQLitePreparedStatementStepResult::Done) bWriteError = true;
 }
 
 void FMonolithSourceDatabase::InsertInclude(int64 FileId, const FString& IncludedPath, int32 Line)
@@ -1307,7 +1308,7 @@ void FMonolithSourceDatabase::InsertInclude(int64 FileId, const FString& Include
 	Stmt.SetBindingValueByIndex(1, FileId);
 	Stmt.SetBindingValueByIndex(2, IncludedPath);
 	Stmt.SetBindingValueByIndex(3, static_cast<int64>(Line));
-	Stmt.Step();
+	if (Stmt.Step() != ESQLitePreparedStatementStepResult::Done) bWriteError = true;
 }
 
 void FMonolithSourceDatabase::InsertSourceChunks(int64 FileId, const TArray<FString>& Lines)
@@ -1344,7 +1345,7 @@ void FMonolithSourceDatabase::InsertSourceChunks(int64 FileId, const TArray<FStr
 		Stmt.SetBindingValueByIndex(1, FileId);
 		Stmt.SetBindingValueByIndex(2, ChunkLineNumber);
 		Stmt.SetBindingValueByIndex(3, JoinedText);
-		Stmt.Step();
+		if (Stmt.Step() != ESQLitePreparedStatementStepResult::Done) bWriteError = true;
 	}
 }
 
@@ -1361,7 +1362,7 @@ void FMonolithSourceDatabase::SetMeta(const FString& Key, const FString& Value)
 	Stmt.Create(*Database, TEXT("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?);"));
 	Stmt.SetBindingValueByIndex(1, Key);
 	Stmt.SetBindingValueByIndex(2, Value);
-	Stmt.Step();
+	if (Stmt.Step() != ESQLitePreparedStatementStepResult::Done) bWriteError = true;
 }
 
 FString FMonolithSourceDatabase::GetMeta(const FString& Key)
@@ -1413,7 +1414,7 @@ void FMonolithSourceDatabase::InsertDeprecation(int64 SymbolId, const FString& S
 	{
 		Stmt.SetBindingValueByIndex(6, FileId);
 	}
-	Stmt.Step();
+	if (Stmt.Step() != ESQLitePreparedStatementStepResult::Done) bWriteError = true;
 }
 
 TOptional<FMonolithDeprecationRow> FMonolithSourceDatabase::GetDeprecation(const FString& SymbolName)
@@ -1518,7 +1519,7 @@ int32 FMonolithSourceDatabase::LoadExistingSymbols(
 	TMap<FString, int64>& OutSymbolNameToId,
 	TMap<FString, int64>& OutClassNameToId,
 	TMap<FString, TPair<int32,int32>>& OutSymbolSpans,
-	TMap<FString, TPair<int32,int32>>& OutClassSpans)
+	TMap<FString, TPair<int32,int32>>& OutClassSpans, bool bExcludeRetained)
 {
 	FScopeLock Lock(&DbLock);
 	OutSymbolNameToId.Empty();
@@ -1529,11 +1530,16 @@ int32 FMonolithSourceDatabase::LoadExistingSymbols(
 	if (!Database || !Database->IsValid()) return 0;
 
 	FSQLitePreparedStatement Stmt;
-	Stmt.Create(*Database,
-		TEXT("SELECT id, name, qualified_name, kind, line_start, line_end FROM symbols;"));
+	// Older writers could attach symbols to an unrelated last_insert_rowid.
+	// Drive the load from real files so those orphans never enter the resolver.
+	FString Query = TEXT("SELECT id,name,qualified_name,kind,line_start,line_end FROM symbols WHERE file_id IN (SELECT id FROM files");
+	if (bExcludeRetained) Query += TEXT(" WHERE id NOT IN (SELECT id FROM retained)");
+	Query += TEXT(") OR file_id IS NULL;");
+	if (!Stmt.Create(*Database, *Query)) return -1;
 
 	int32 Count = 0;
-	while (Stmt.Step() == ESQLitePreparedStatementStepResult::Row)
+	ESQLitePreparedStatementStepResult Step;
+	while ((Step = Stmt.Step()) == ESQLitePreparedStatementStepResult::Row)
 	{
 		int64 Id = 0;
 		FString Name, QualifiedName, Kind;
@@ -1594,14 +1600,15 @@ int32 FMonolithSourceDatabase::LoadExistingSymbols(
 	UE_LOG(LogMonolithSource, Log, TEXT("LoadExistingSymbols: loaded %d symbols (%d classes/structs)"),
 		Count, OutClassNameToId.Num());
 
-	return Count;
+	return Step == ESQLitePreparedStatementStepResult::Done ? Count : -1;
 }
 
 // ============================================================
 // Incremental purge — drop every row derived from files under the given roots
 // ============================================================
 
-int32 FMonolithSourceDatabase::PurgeFilesUnderPaths(const TArray<FString>& RootDirs)
+int32 FMonolithSourceDatabase::PurgeFilesUnderPaths(const TArray<FString>& RootDirs,
+	const TSet<int64>* Keep, int64 ChunkFloor, int64 RefFloor, int64 IncludeFloor)
 {
 	FScopeLock Lock(&DbLock);
 	if (!Database || !Database->IsValid()) return -1;
@@ -1651,7 +1658,7 @@ int32 FMonolithSourceDatabase::PurgeFilesUnderPaths(const TArray<FString>& RootD
 		return -1;
 	}
 
-	if (!Database->Execute(TEXT("BEGIN;")))
+	if (!Database->Execute(TEXT("SAVEPOINT project_purge;")))
 	{
 		UE_LOG(LogMonolithSource, Error, TEXT("PurgeFilesUnderPaths: BEGIN failed — %s"), *Database->GetLastError());
 		return -1;
@@ -1674,6 +1681,20 @@ int32 FMonolithSourceDatabase::PurgeFilesUnderPaths(const TArray<FString>& RootD
 		bOk = (Stmt.Step() == ESQLitePreparedStatementStepResult::Done);
 	}
 
+	if (bOk && Keep)
+	{
+		FSQLitePreparedStatement Retain;
+		bOk = Retain.Create(*Database, TEXT("INSERT INTO retained VALUES(?);"));
+		for (int64 Id : *Keep)
+		{
+			if (!bOk) break;
+			Retain.Reset();
+			bOk = Retain.SetBindingValueByIndex(1, Id) && Retain.Step() == ESQLitePreparedStatementStepResult::Done;
+		}
+		if (bOk) bOk = Database->Execute(TEXT("DELETE FROM purge_files WHERE id IN (SELECT id FROM retained);"))
+			&& Database->Execute(TEXT("DELETE FROM project_cache WHERE file_id IN (SELECT id FROM purge_files);"));
+	}
+
 	if (bOk)
 	{
 		bOk = Database->Execute(TEXT("INSERT INTO purge_symbols (id) SELECT id FROM symbols WHERE file_id IN (SELECT id FROM purge_files);"));
@@ -1693,6 +1714,7 @@ int32 FMonolithSourceDatabase::PurgeFilesUnderPaths(const TArray<FString>& RootD
 			FileCount = static_cast<int32>(F);
 			SymbolCount = static_cast<int32>(S);
 		}
+		else bOk = false;
 	}
 
 	int32 RefCount = 0, InhCount = 0, IncCount = 0, FtsCount = 0, DepCount = 0, ModCount = 0, Reparented = 0;
@@ -1709,14 +1731,48 @@ int32 FMonolithSourceDatabase::PurgeFilesUnderPaths(const TArray<FString>& RootD
 		// only through file_id.
 		Accumulate(ExecCounted(TEXT("DELETE FROM \"references\" WHERE from_symbol_id IN (SELECT id FROM purge_symbols);")), RefCount);
 		if (bOk) Accumulate(ExecCounted(TEXT("DELETE FROM \"references\" WHERE to_symbol_id IN (SELECT id FROM purge_symbols);")), RefCount);
-		if (bOk) Accumulate(ExecCounted(TEXT("DELETE FROM \"references\" WHERE file_id IN (SELECT id FROM purge_files);")), RefCount);
+		if (bOk) Accumulate(ExecCounted(*FString::Printf(TEXT("DELETE FROM \"references\" WHERE id > %lld AND file_id IN (SELECT id FROM purge_files);"), RefFloor)), RefCount);
 		if (bOk) Accumulate(ExecCounted(TEXT("DELETE FROM inheritance WHERE child_id IN (SELECT id FROM purge_symbols) OR parent_id IN (SELECT id FROM purge_symbols);")), InhCount);
 		// Rows written before schema v3 have file_id NULL; the symbol_id arm still
 		// reaches the linked ones. Unlinked legacy rows are cleared by a full reindex.
-		if (bOk) Accumulate(ExecCounted(TEXT("DELETE FROM symbol_deprecations WHERE file_id IN (SELECT id FROM purge_files) OR symbol_id IN (SELECT id FROM purge_symbols);")), DepCount);
-		if (bOk) Accumulate(ExecCounted(TEXT("DELETE FROM includes WHERE file_id IN (SELECT id FROM purge_files);")), IncCount);
-		// source_fts.file_id is UNINDEXED, so this scans the FTS content table once.
-		if (bOk) Accumulate(ExecCounted(TEXT("DELETE FROM source_fts WHERE file_id IN (SELECT id FROM purge_files);")), FtsCount);
+		if (bOk) Accumulate(ExecCounted(TEXT("DELETE FROM symbol_deprecations WHERE file_id IN (SELECT id FROM purge_files) OR (file_id IS NULL AND symbol_id IN (SELECT id FROM purge_symbols));")), DepCount);
+		if (bOk) Accumulate(ExecCounted(*FString::Printf(TEXT("DELETE FROM includes WHERE id > %lld AND file_id IN (SELECT id FROM purge_files);"), IncludeFloor)), IncCount);
+		if (bOk) bOk = Database->Execute(TEXT("UPDATE symbol_deprecations SET symbol_id=NULL WHERE symbol_id IN (SELECT id FROM purge_symbols);"));
+		// Older project passes appended one contiguous run of ten-line chunks.
+		// Try that suffix only when it accounts for every expected chunk of
+		// every file, including the line numbers. Fall back for mixed layouts.
+		if (bOk && Keep && !ChunkFloor && Keep->IsEmpty()
+			&& FileCount == FCString::Atoi(*GetMeta(TEXT("total_files")))
+			&& SymbolCount == FCString::Atoi(*GetMeta(TEXT("total_symbols"))))
+		{
+			FSQLitePreparedStatement Tail;
+			if (!Tail.Create(*Database,
+				TEXT("SELECT (SELECT rowid FROM source_fts ORDER BY rowid DESC LIMIT 1) - SUM((line_count+9)/10) ")
+				TEXT("FROM files WHERE id IN (SELECT id FROM purge_files) ")
+				TEXT("HAVING MAX(id)=(SELECT MAX(id) FROM files) AND MAX(id)-MIN(id)+1=COUNT(*);"))) return -1;
+			int64 Candidate = 0;
+			if (Tail.Step() == ESQLitePreparedStatementStepResult::Row) Tail.GetColumnValueByIndex(0, Candidate);
+			Tail.Destroy();
+			if (Candidate > 0)
+			{
+				FSQLitePreparedStatement Verify;
+				if (!Verify.Create(*Database,
+					TEXT("WITH actual AS (SELECT file_id,COUNT(*) n,COUNT(DISTINCT line_number) lines, ")
+					TEXT("MIN(line_number) first,MAX(line_number) last,SUM((line_number-1)%10<>0) bad ")
+					TEXT("FROM source_fts WHERE rowid>? GROUP BY file_id) ")
+					TEXT("SELECT COUNT(*) + (SELECT COUNT(*) FROM files WHERE line_count=0 AND id IN (SELECT id FROM purge_files)) ")
+					TEXT("FROM actual a JOIN files f ON f.id=a.file_id ")
+					TEXT("WHERE f.id IN (SELECT id FROM purge_files) AND a.n=(f.line_count+9)/10 ")
+					TEXT("AND a.n=a.lines AND a.first=1 AND a.last<=f.line_count AND NOT a.bad;")))
+					return -1;
+				Verify.SetBindingValueByIndex(1, Candidate);
+				int64 Matched = -1;
+				if (Verify.Step() == ESQLitePreparedStatementStepResult::Row && Verify.GetColumnValueByIndex(0, Matched) && Matched == FileCount)
+					ChunkFloor = Candidate;
+			}
+		}
+		// file_id is UNINDEXED. Restrict the virtual table to the project suffix.
+		if (bOk) Accumulate(ExecCounted(*FString::Printf(TEXT("DELETE FROM source_fts WHERE rowid > %lld AND file_id IN (SELECT id FROM purge_files);"), ChunkFloor)), FtsCount);
 		// Survivors must not keep a parent id that is about to disappear.
 		if (bOk) Accumulate(ExecCounted(TEXT("UPDATE symbols SET parent_symbol_id = NULL WHERE parent_symbol_id IN (SELECT id FROM purge_symbols) AND id NOT IN (SELECT id FROM purge_symbols);")), Reparented);
 		// symbols_ad keeps symbols_fts in sync for each deleted row.
@@ -1729,10 +1785,11 @@ int32 FMonolithSourceDatabase::PurgeFilesUnderPaths(const TArray<FString>& RootD
 	for (int32 i = 0; bOk && i < Prefixes.Num(); ++i)
 	{
 		FSQLitePreparedStatement Stmt;
-		Stmt.Create(*Database,
-			TEXT("DELETE FROM modules ")
+		FString Cleanup = TEXT("DELETE FROM modules ")
 			TEXT("WHERE (lower(substr(replace(path, '\\', '/'), 1, ?)) = lower(?) OR lower(replace(path, '\\', '/')) = lower(?)) ")
-			TEXT("AND id NOT IN (SELECT module_id FROM files WHERE module_id IS NOT NULL);"));
+			TEXT("AND id NOT IN (SELECT module_id FROM files WHERE module_id IS NOT NULL)");
+		if (Keep) Cleanup += TEXT(" AND id NOT IN (SELECT id FROM active_modules)");
+		Stmt.Create(*Database, *Cleanup);
 		Stmt.SetBindingValueByIndex(1, static_cast<int64>(Prefixes[i].Len()));
 		Stmt.SetBindingValueByIndex(2, Prefixes[i]);
 		Stmt.SetBindingValueByIndex(3, Prefixes[i].LeftChop(1));
@@ -1747,17 +1804,19 @@ int32 FMonolithSourceDatabase::PurgeFilesUnderPaths(const TArray<FString>& RootD
 	if (!bOk)
 	{
 		UE_LOG(LogMonolithSource, Error, TEXT("PurgeFilesUnderPaths: failed — %s; rolling back"), *Database->GetLastError());
-		Database->Execute(TEXT("ROLLBACK;"));
+		Database->Execute(TEXT("ROLLBACK TO project_purge;"));
+		Database->Execute(TEXT("RELEASE project_purge;"));
 		return -1;
 	}
 
 	Database->Execute(TEXT("DELETE FROM purge_files;"));
 	Database->Execute(TEXT("DELETE FROM purge_symbols;"));
 
-	if (!Database->Execute(TEXT("COMMIT;")))
+	if (!Database->Execute(TEXT("RELEASE project_purge;")))
 	{
 		UE_LOG(LogMonolithSource, Error, TEXT("PurgeFilesUnderPaths: COMMIT failed — %s; rolling back"), *Database->GetLastError());
-		Database->Execute(TEXT("ROLLBACK;"));
+		Database->Execute(TEXT("ROLLBACK TO project_purge;"));
+		Database->Execute(TEXT("RELEASE project_purge;"));
 		return -1;
 	}
 

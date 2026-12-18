@@ -130,13 +130,27 @@ uint32 FMonolithSourceIndexer::Run()
 		return 1;
 	}
 
-	if (bCleanBuild)
+	if (!(bCleanBuild ? DB.ResetDatabase() : DB.CreateTablesIfNeeded()))
 	{
-		DB.ResetDatabase();
+		DB.Close();
+		CompleteRun(TEXT("Failed to prepare source schema"));
+		return 1;
 	}
-	else
+
+	if (!bCleanBuild && SourcePath.IsEmpty() && bIndexProjectSource && !ProjectPath.IsEmpty())
 	{
-		DB.CreateTablesIfNeeded();
+		const bool bSuccess = DB.BeginTransaction() && RefreshProject(DB) && !bShouldStop
+			&& !DB.HasWriteError() && DB.CommitTransaction();
+		if (!bSuccess) DB.RollbackTransaction();
+		DB.Close();
+		SymbolNameToId.Empty();
+		SymbolSpans.Empty();
+		ClassNameToId.Empty();
+		ClassSpans.Empty();
+		PendingBaseClasses.Empty();
+		NewFileIds.Empty();
+		CompleteRun(bSuccess ? nullptr : TEXT("Project refresh failed or cancelled; changes rolled back"));
+		return bSuccess ? 0 : 1;
 	}
 
 	// --- Engine phase ---
@@ -378,7 +392,7 @@ void FMonolithSourceIndexer::IndexModule(const FModuleEntry& Module, FMonolithSo
 // File indexing
 // ============================================================
 
-int32 FMonolithSourceIndexer::IndexCppFile(const FString& FilePath, int64 ModuleId, FMonolithSourceDatabase& DB)
+int32 FMonolithSourceIndexer::IndexCppFile(const FString& FilePath, int64 ModuleId, FMonolithSourceDatabase& DB, int64* OutFileId, FString* OutBases)
 {
 	FMonolithCppParser Parser;
 	FParsedFileResult ParseResult = Parser.ParseFile(FilePath);
@@ -394,6 +408,11 @@ int32 FMonolithSourceIndexer::IndexCppFile(const FString& FilePath, int64 Module
 	double LastModified = static_cast<double>(ModTime.ToUnixTimestamp());
 
 	int64 FileId = DB.InsertFile(FilePath, ModuleId, FileType, ParseResult.SourceLines.Num(), LastModified);
+	if (OutFileId)
+	{
+		*OutFileId = FileId;
+		if (!FileId || !ParseResult.bReadSucceeded) return -1;
+	}
 	NewFileIds.Add(FileId);
 
 	// Includes
@@ -441,6 +460,7 @@ int32 FMonolithSourceIndexer::IndexCppFile(const FString& FilePath, int64 Module
 			Sym.bIsUEMacro
 		);
 
+		if (OutFileId && !SymId) return -1;
 		if (SymId != 0)
 		{
 			FileSymbolsByName.FindOrAdd(Sym.Name).Emplace(Sym.LineStart, SymId);
@@ -461,6 +481,13 @@ int32 FMonolithSourceIndexer::IndexCppFile(const FString& FilePath, int64 Module
 			if (Sym.BaseClasses.Num() > 0)
 			{
 				PendingBaseClasses.Add(Sym.Name, Sym.BaseClasses);
+				if (OutBases)
+				{
+					for (const FString& Base : Sym.BaseClasses)
+					{
+						*OutBases += Sym.Name + TEXT("\t") + Base + TEXT("\n");
+					}
+				}
 
 				FScopeLock Lock(&DiagLock);
 				Diagnostics.WithBaseClasses++;

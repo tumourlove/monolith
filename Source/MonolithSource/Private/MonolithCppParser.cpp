@@ -155,6 +155,8 @@ FParsedFileResult FMonolithCppParser::ParseFile(const FString& FilePath)
 		return Result;
 	}
 
+	Result.bReadSucceeded = true;
+
 	// Store original lines (1-based access: SourceLines[0] = line 1)
 	Source.ParseIntoArray(Result.SourceLines, TEXT("\n"), false);
 

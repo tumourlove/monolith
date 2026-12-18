@@ -69,8 +69,9 @@ private:
 
 	void DiscoverEngineModules(TArray<FModuleEntry>& OutModules);
 	void DiscoverProjectModules(TArray<FModuleEntry>& OutModules);
+	bool RefreshProject(FMonolithSourceDatabase& DB);
 	void IndexModule(const FModuleEntry& Module, FMonolithSourceDatabase& DB);
-	int32 IndexCppFile(const FString& FilePath, int64 ModuleId, FMonolithSourceDatabase& DB);
+	int32 IndexCppFile(const FString& FilePath, int64 ModuleId, FMonolithSourceDatabase& DB, int64* OutFileId = nullptr, FString* OutBases = nullptr);
 	int32 IndexShaderFile(const FString& FilePath, int64 ModuleId, FMonolithSourceDatabase& DB);
 	void Finalize(FMonolithSourceDatabase& DB);
 

@@ -159,6 +159,7 @@ namespace MonolithSourceSchema
 		TEXT("DROP TABLE IF EXISTS \"references\";")
 		TEXT("DROP TABLE IF EXISTS inheritance;")
 		TEXT("DROP TABLE IF EXISTS symbols;")
+		TEXT("DROP TABLE IF EXISTS project_cache;")
 		TEXT("DROP TABLE IF EXISTS files;")
 		TEXT("DROP TABLE IF EXISTS modules;")
 		TEXT("DROP TABLE IF EXISTS meta;");
