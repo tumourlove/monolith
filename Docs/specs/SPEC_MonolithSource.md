@@ -66,7 +66,7 @@ Purging by path prefix rather than by the discovered module set is what catches 
 | `find_callers` | `symbol`, `limit` | All functions that call the given function. Accepts `Class::Method` |
 | `find_callees` | `symbol`, `limit` | All functions called by the given function. Accepts `Class::Method` |
 | `search_source` | `query`, `scope`, `limit`, `mode`, `module`, `path_filter`, `symbol_kind` | Dual search: symbol FTS + source line FTS |
-| `get_class_hierarchy` | `class_name`, `direction`, `depth` | Inheritance tree (both/ancestors/descendants, max 80 shown) |
+| `get_class_hierarchy` | `symbol` (alias `class_name`), `direction`, `depth` | `up` (`ancestors`), `down` (`descendants`) or `both` (default). Depth is a positive integer measured in inheritance edges (default 5). Depth 1 returns direct relatives. Up to 80 relatives are shown. |
 | `get_module_info` | `module_name` | Module stats: file count, symbol counts, key classes |
 | `get_symbol_context` | `symbol`, `context_lines` | Definition with surrounding context |
 | `read_file` | `file_path`, `start_line`, `end_line` | Read source lines by path. Order: existing absolute path -> forward-slash exact -> forward-slash suffix anchored at `/` -> backslash exact -> backslash suffix -> unindexed `Engine/...` joined onto the engine root of an indexed engine file. Same order as the offline `monolith_query.exe read_file` |
