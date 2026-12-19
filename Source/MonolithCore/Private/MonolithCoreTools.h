@@ -13,6 +13,12 @@ public:
 	/** Register all core tools with the registry */
 	static void RegisterAll();
 
+	/**
+	 * One-line form of a description: its first sentence, capped at 150 chars, with a "..." suffix when trimmed.
+	 * Terse discover applies it to action descriptions and tools/list to namespace descriptions.
+	 */
+	static FString TerseDescription(const FString& Full);
+
 	// --- Action Handlers ---
 
 	/** monolith_discover — List available namespaces and their actions */
