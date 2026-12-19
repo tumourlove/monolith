@@ -33,6 +33,8 @@ public:
 	/**
 	 * Walk a tree against a class/struct and write matching fields onto Container.
 	 * Wrapped in an FScopedTransaction by the caller (the adapter — NOT this helper).
+	 * With Spec.bStrict, the tree is checked first (InspectTree) and nothing is
+	 * written unless every field passes; the report then has bWouldApply = false.
 	 */
 	static FDryRunReport WriteTree(
 		const TSharedPtr<FJsonObject>& Tree,
