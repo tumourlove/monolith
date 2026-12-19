@@ -9,6 +9,7 @@
 #include "UObject/PropertyPortFlags.h"
 #include "UObject/SoftObjectPtr.h"
 #include "UObject/Class.h"
+#include "UObject/Package.h"
 #include "Misc/StringOutputDevice.h"
 #include "Algo/Count.h"
 

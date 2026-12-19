@@ -2053,9 +2053,10 @@ FMonolithActionResult FMonolithBlueprintComponentActions::HandleRestoreInstanceC
 	FScopedTransaction Transaction(NSLOCTEXT("MonolithBlueprintComponentActions", "RestoreInstanceComponentValues", "Monolith Restore Instance Component Values"));
 	Actor->Modify();
 
-	for (const TPair<FString, TSharedPtr<FJsonValue>>& CompPair : ValuesJson->Values)
+	for (const auto& CompPair : ValuesJson->Values)
 	{
-		if (!Filter.IsEmpty() && !CompPair.Key.Equals(Filter, ESearchCase::IgnoreCase))
+		const FString CompName = MonolithKeyToString(CompPair.Key);
+		if (!Filter.IsEmpty() && !CompName.Equals(Filter, ESearchCase::IgnoreCase))
 		{
 			continue;
 		}
@@ -2063,28 +2064,29 @@ FMonolithActionResult FMonolithBlueprintComponentActions::HandleRestoreInstanceC
 		const TSharedPtr<FJsonObject>* PropsObj = nullptr;
 		if (!CompPair.Value.IsValid() || !CompPair.Value->TryGetObject(PropsObj) || !PropsObj || !PropsObj->IsValid())
 		{
-			FailedArr.Add(BpComponentSwapOneSkipJson(CompPair.Key, TEXT("*"), TEXT("component entry is not an object of property -> text")));
+			FailedArr.Add(BpComponentSwapOneSkipJson(CompName, TEXT("*"), TEXT("component entry is not an object of property -> text")));
 			continue;
 		}
 
-		UActorComponent* Comp = BpComponentSwapFindActorComponent(Actor, CompPair.Key);
+		UActorComponent* Comp = BpComponentSwapFindActorComponent(Actor, CompName);
 		if (!Comp)
 		{
-			FailedArr.Add(BpComponentSwapOneSkipJson(CompPair.Key, TEXT("*"), FString::Printf(TEXT("component not found; components: %s"),
+			FailedArr.Add(BpComponentSwapOneSkipJson(CompName, TEXT("*"), FString::Printf(TEXT("component not found; components: %s"),
 				*BpComponentSwapListComponentNames(Actor))));
 			continue;
 		}
 
 		TArray<FBpComponentSwapPropValue> Values;
-		for (const TPair<FString, TSharedPtr<FJsonValue>>& PropPair : (*PropsObj)->Values)
+		for (const auto& PropPair : (*PropsObj)->Values)
 		{
+			const FString PropName = MonolithKeyToString(PropPair.Key);
 			FString Text;
 			if (!PropPair.Value.IsValid() || !PropPair.Value->TryGetString(Text))
 			{
-				FailedArr.Add(BpComponentSwapOneSkipJson(Comp->GetName(), PropPair.Key, TEXT("value must be export text (string)")));
+				FailedArr.Add(BpComponentSwapOneSkipJson(Comp->GetName(), PropName, TEXT("value must be export text (string)")));
 				continue;
 			}
-			Values.Add({ PropPair.Key, Text });
+			Values.Add({ PropName, Text });
 		}
 
 		FBpComponentSwapApplyReport Report;
