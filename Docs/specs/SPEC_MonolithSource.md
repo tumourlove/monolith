@@ -18,7 +18,7 @@
 |-------|---------------|
 | `FMonolithSourceModule` | Registers ~19+ source actions |
 | `UMonolithSourceSubsystem` | UEditorSubsystem. Owns engine source DB. Runs native C++ source indexer. Exposes `TriggerReindex()` (full engine re-index) and `TriggerProjectReindex()` (project C++ only, incremental). **F17 (2026-04-26):** Auto-binds `FCoreUObjectDelegates::ReloadCompleteDelegate` at `Initialize` to kick incremental project reindex on Live Coding / hot-reload completion (5s cooldown + `bIsIndexing` re-entrancy guard + bootstrap-DB-missing skip). Unbinds at `Deinitialize`. |
-| `FMonolithSourceDatabase` | Read-only SQLite wrapper. Thread-safe via FCriticalSection. FTS queries with prefix matching |
+| `FMonolithSourceDatabase` | SQLite wrapper for the subsystem reader and the indexer’s separate writer. Thread-safe via FCriticalSection. FTS queries with prefix matching |
 | `FMonolithSourceActions` | ~14+ handlers. Helpers: IsForwardDeclaration (regex), ExtractMembers (smart class outline), DeriveIncludePath (Phase 1) |
 | ~~`UMonolithQueryCommandlet`~~ | **Removed.** Replaced by standalone `monolith_query.exe` (see Section 5.1). The exe has no UE runtime dependency and starts instantly |
 
@@ -27,10 +27,10 @@
 **Important:** `monolith_reindex` is the **asset/project** indexer (Blueprints, materials, textures via `MonolithIndex`). It does NOT update the C++ source DB. Source-symbol freshness is owned by this module via:
 
 1. `source.trigger_reindex` — full clean rebuild (engine + shaders + project).
-2. `source.trigger_project_reindex` — incremental, project C++ only. Purges every previously indexed project file first, then re-indexes (see *Incremental Project Reindex* below).
+2. `source.trigger_project_reindex` — incremental, project C++ only. See *Incremental Project Reindex* below.
 3. **F17 auto-hook (2026-04-26):** `UMonolithSourceSubsystem` listens on `FCoreUObjectDelegates::ReloadCompleteDelegate`. After every Live Coding patch and after every UBT-driven editor restart that fires hot-reload, the subsystem auto-kicks `TriggerProjectReindex()` (async). Guarded by a 5-second cooldown and an in-flight `bIsIndexing` flag so multi-module reload bursts don't storm. Skips silently if `EngineSource.db` doesn't yet exist (first-install bootstrap requires a manual `source.trigger_reindex`).
 
-After F17, agents do not need to invoke any source-reindex action manually in the common dev loop — just run UBT or Live Coding and `source_query` reflects the new symbols within ~1 second.
+The refresh is asynchronous. Check the editor log for completion before querying new symbols. If a reload was skipped, request a project refresh once indexing is idle.
 
 The auto-hook stamps its 5-second cooldown only when `TriggerProjectReindex()` reports that a run actually started. Stamping unconditionally (the pre-0.22.0 behaviour) suppressed the next five seconds of auto-kicks on behalf of a reindex that never ran.
 
@@ -44,14 +44,12 @@ The completion callback hops to the game thread and cannot be cancelled once que
 
 ### Incremental Project Reindex (schema v3)
 
-`TriggerProjectReindex()` (and the F17 auto-kick) runs `FMonolithSourceIndexer` with `SetCleanBuild(false)`, no engine source path, project phase only. It keeps the engine rows and **replaces** the project rows:
+`TriggerProjectReindex()` (and the F17 auto-kick) runs `FMonolithSourceIndexer` with `SetCleanBuild(false)`, no engine source path, project phase only. It reuses the engine index. [RefreshProject](../../Source/MonolithSource/Private/MonolithProjectRefresh.cpp) updates searchable rows and cache data in one transaction. A failed or cancelled refresh rolls back.
 
-1. **Purge.** Before `LoadExistingSymbols`, `FMonolithSourceDatabase::PurgeFilesUnderPaths({<Project>/Source, <Project>/Plugins})` deletes every `files` row whose path lies under either root, plus everything derived from those files, in one transaction: `references` (by `file_id`, and by `from_symbol_id` / `to_symbol_id` in the purged symbol set — type references carry `from_symbol_id = 0` and are reachable only through `file_id`), `inheritance` (child or parent purged), `symbol_deprecations` (`file_id` or `symbol_id` purged), `includes`, `source_fts` chunks, `symbols` (the `symbols_ad` trigger keeps `symbols_fts` in sync), and the `files` rows. Surviving symbols whose `parent_symbol_id` pointed into the purged set are set to NULL, and `modules` rows at or under the roots that no longer own a file are removed. Id sets are staged in connection-private TEMP tables so each delete is a single set-based statement. Paths are matched by prefix with `\` folded to `/` and ASCII case folded on both sides.
-2. **Re-index.** Project modules are rediscovered and indexed from scratch, so files deleted from disk, symbols removed from a file, and modules or plugins deleted entirely all disappear, and nothing is duplicated.
-
-Purging by path prefix rather than by the discovered module set is what catches modules and plugins that no longer exist on disk. The Monolith plugin itself lives under `<Project>/Plugins`, so it is purged and re-indexed like any other project plugin. A full `source.trigger_reindex` is unaffected — it drops and recreates every table via `ResetDatabase()`.
-
-**Cost.** `source_fts.file_id` is `UNINDEXED` and `references` / `includes` have no `file_id` index, so the purge scans those tables once per run. On a full engine index (~2.3M source chunks, ~4.7M references) that is about a second with a warm page cache and noticeably longer cold.
+1. Discover modules and hash each distinct `.h`, `.cpp` and `.inl` file. A missing or incompatible `project_generation` (cache format, parser version or project path) forces a fresh project pass. Otherwise retain files with matching path, module ID and content digest in `project_cache`.
+2. Purge unretained files under project `Source/` and `Plugins/` and their derived data. This also catches deleted modules and plugins. Warm passes use saved row boundaries for source chunks, references and includes. If no files changed or disappeared, stop here.
+3. Replay retained definitions alongside newly parsed definitions in stable discovery order. Project modules precede plugins. Each module processes sorted headers, then implementations, then inline files. Rebuild project inheritance from fresh and cached bases and repair member ownership.
+4. Extract references for new and edited files. Recheck cached name lookups for retained files, including misses and short-name fallbacks. If a lookup now resolves differently, rebuild that file’s references too. Recheck the digest of each file processed in this step before saving its probes.
 
 **Id resolution.** `InsertModule` / `InsertFile` look the row up first and only INSERT when it is absent. They previously ran `INSERT OR IGNORE` and read `GetLastInsertRowId()`, which SQLite does not reset when an insert is ignored — an existing file or module resolved to the rowid of an unrelated earlier insert (typically a symbol). An existing row now has its metadata refreshed (`files`: module_id, file_type, line_count, last_modified; `modules`: module_type, build_cs_path).
 
@@ -71,7 +69,7 @@ Purging by path prefix rather than by the discovered module set is what catches 
 | `get_symbol_context` | `symbol`, `context_lines` | Definition with surrounding context |
 | `read_file` | `file_path`, `start_line`, `end_line` | Read source lines by path. Order: existing absolute path -> forward-slash exact -> forward-slash suffix anchored at `/` -> backslash exact -> backslash suffix -> unindexed `Engine/...` joined onto the engine root of an indexed engine file. Same order as the offline `monolith_query.exe read_file` |
 | `trigger_reindex` | none | Trigger full C++ engine source re-index (replaces entire EngineSource.db) |
-| `trigger_project_reindex` | none | Trigger incremental project-only C++ source re-index: purges all previously indexed project rows, then re-indexes project source, without touching engine rows |
+| `trigger_project_reindex` | none | Refresh project C++ using the file cache and repair affected references |
 | `get_include_path` | `symbol` | Canonical `#include` form for a symbol, derived from its indexed file path (Phase 1). See contract below. |
 | `get_signature` | `symbol` | Exact overload signature(s) for a function/method. Declaration-read primary (Phase 1). See contract below. |
 | `check_deprecations` | `symbols[]` | Batch deprecation status for a symbol list, read from the `symbol_deprecations` index (Phase 1). See contract below. |

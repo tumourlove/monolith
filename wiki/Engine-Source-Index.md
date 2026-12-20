@@ -45,11 +45,11 @@ Read-only, offline-served lookups so an AI agent resolves an include, signature,
 
 ## Your Project's C++ Source
 
-The native indexer also indexes your project's C++ source (everything under `Source/` and `Plugins/`) into `EngineSource.db` alongside the engine symbols, so `find_callers`/`find_callees`/`get_class_hierarchy` span your project code too. No Python or separate script is needed.
+The native indexer also indexes your project's C++ source (discovered modules under `Source/` and `Plugins/`) into `EngineSource.db` alongside the engine symbols, so `find_callers`/`find_callees`/`get_class_hierarchy` span your project code too. No Python or separate script is needed.
 
 - **Automatic refresh** — after every Live Coding patch or hot reload, Monolith re-indexes your project source in the background (5-second cooldown). It is skipped until the engine index exists.
 - **Manual refresh** — `source_query("trigger_project_reindex")` runs the same pass on demand.
-- **What the pass does** — it removes every row previously indexed from your project's `Source/` and `Plugins/` trees, then indexes them again. Files, functions, classes, modules and whole plugins you deleted disappear from the index, and nothing is duplicated. Engine rows are never touched.
+- **What the pass does** — The first pass builds a project cache. Subsequent passes retain unchanged files, remove stale rows, parse new or edited files and repair affected references, including calls in unchanged files. A parser or project path change invalidates the project cache.
 - **Full rebuild** — `source_query("trigger_reindex")` rebuilds the whole database (engine + shaders + project). Run it once after upgrading from a build older than source DB schema v3 to clear any stale project deprecation entries the incremental pass cannot attribute to a file.
 
 ## Offline Queries (Editor Not Running)

@@ -687,7 +687,7 @@ This makes the integration version-agnostic — it works with any Logic Driver P
 
 - [`MonolithLogicDriver.Build.cs`](../Source/MonolithLogicDriver/MonolithLogicDriver.Build.cs) — conditional Logic Driver detection
 - [`MonolithLogicDriverModule.cpp`](../Source/MonolithLogicDriver/Private/MonolithLogicDriverModule.cpp) — startup with `bEnableLogicDriver` settings check
-- [`MonolithLogicDriverActions.cpp`](../Source/MonolithLogicDriver/Private/MonolithLogicDriverActions.cpp) — contains `#if WITH_LOGICDRIVER` guards
+- [`MonolithLogicDriverAssetActions.cpp`](https://github.com/tumourlove/monolith/blob/master/Source/MonolithLogicDriver/Private/MonolithLogicDriverAssetActions.cpp) — contains `#if WITH_LOGICDRIVER` guards
 
 ---
 

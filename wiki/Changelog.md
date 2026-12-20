@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- **Project source refresh.** The first pass builds a project cache. Subsequent passes retain unchanged files, remove stale rows, parse new or edited files and repair affected references, including calls in unchanged files. Stable discovery order keeps symbol resolution consistent between refreshes.
+
 ## [0.25.0] - 2026-11-20
 
 > **Action count is approximate.** **~1,500+ actions across 27 in-tree namespaces** - query `monolith_discover()` for the live figure.

@@ -684,7 +684,7 @@ Deep project search powered by SQLite FTS5. The plugin automatically indexes eve
 | `get_symbol_context` | Definition with surrounding context |
 | `read_file` | Raw source file by path |
 | `trigger_reindex` | Re-run the engine source indexer |
-| `trigger_project_reindex` | Incremental re-index of project C++ source (`Source/` + `Plugins/`): purges the previously indexed project rows, then re-indexes them, so deleted files and symbols drop out. Engine rows untouched. Also runs automatically after Live Coding / hot reload |
+| `trigger_project_reindex` | Refresh project C++ using cached file digests, remove stale entries and repair affected references. Also runs after eligible Live Coding or hot reload events. |
 | `audit_module_dep_reality` | Find UE type references whose declaring module isn't in the file's Build.cs deps (the LNK2019 bug class) |
 
 ### LLM C++ authoring ergonomics (v0.19.0, 8 actions)

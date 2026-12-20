@@ -206,7 +206,7 @@ Each module has its own spec file under `specs/`. The table below is the index.
 The engine source indexer is a native C++ implementation within `MonolithSource`. `UMonolithSourceSubsystem` builds and maintains `EngineSource.db` in-process. Indexing is triggered via:
 
 - **`trigger_reindex`** — full engine source re-index
-- **`trigger_project_reindex`** — incremental project-only C++ re-index (faster; only updates project symbols). Also kicked automatically after Live Coding / hot reload. Purges every row previously indexed under the project's `Source/` and `Plugins/` trees before re-indexing, so deleted files, symbols, modules and plugins drop out and nothing is duplicated; engine rows are untouched. See `specs/SPEC_MonolithSource.md` § Incremental Project Reindex.
+- **`trigger_project_reindex`** refreshes project C++ on demand or after Live Coding / hot reload. The first pass builds a project cache. Subsequent passes retain unchanged files, remove stale rows, parse new or edited files and repair affected references, including calls in unchanged files. See [MonolithSource](specs/SPEC_MonolithSource.md).
 
 ### 4.2 Python Source Indexer (legacy)
 
